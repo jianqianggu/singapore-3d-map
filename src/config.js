@@ -9,6 +9,10 @@ export const CONFIG = {
   email: "",
   currency: "SGD",
   currencySymbol: "S$",
+  timing: {
+    peakSurcharge: 15,      // 07:00–09:29 and 17:00–19:59
+    midnightSurcharge: 25,  // 23:00–06:59
+  },
   fleet: [
     {
       id: "minibus13",

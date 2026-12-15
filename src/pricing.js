@@ -1,12 +1,49 @@
-// Pure SGD charter fare estimator across all 4 trip modes and 3 fleet tiers.
+// Pure SGD charter fare estimator across all 4 trip modes and 3 fleet tiers,
+// including departure-time pricing bands (off-peak, peak, and late-night).
 
 import { CONFIG } from "./config.js";
 
 /**
- * Estimate charter price in SGD.
- * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string }} params
+ * Classify a "HH:MM" 24-hour departure time into a pricing band.
+ * @param {string} timeStr
  */
-export function estimateFare({ mode, distanceKm = 0, hours = 3, stopCount = 0, vehicleId = "minibus13" }) {
+export function classifyDepartureTime(timeStr) {
+  const peak = CONFIG.timing?.peakSurcharge ?? 15;
+  const midnight = CONFIG.timing?.midnightSurcharge ?? 25;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(timeStr ?? "").trim());
+  if (!match) {
+    return { band: "offpeak", label: "Off-peak", shortLabel: "Off-peak", surcharge: 0 };
+  }
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return { band: "offpeak", label: "Off-peak", shortLabel: "Off-peak", surcharge: 0 };
+  }
+  const mins = h * 60 + m;
+  if (mins >= 23 * 60 || mins < 7 * 60) {
+    return { band: "midnight", label: "Late-night (23:00–07:00)", shortLabel: "Late-night", surcharge: midnight };
+  }
+  if ((mins >= 7 * 60 && mins < 9 * 60 + 30) || (mins >= 17 * 60 && mins < 20 * 60)) {
+    const label = mins < 12 * 60 ? "Morning peak (07:00–09:30)" : "Evening peak (17:00–20:00)";
+    const shortLabel = mins < 12 * 60 ? "Morning peak" : "Evening peak";
+    return { band: "peak", label, shortLabel, surcharge: peak };
+  }
+  return { band: "offpeak", label: "Off-peak", shortLabel: "Off-peak", surcharge: 0 };
+}
+
+/**
+ * Estimate charter price in SGD.
+ * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string, pickupTime?: string, returnTime?: string }} params
+ */
+export function estimateFare({
+  mode,
+  distanceKm = 0,
+  hours = 3,
+  stopCount = 0,
+  vehicleId = "minibus13",
+  pickupTime = "",
+  returnTime = "",
+}) {
   const vehicle = CONFIG.fleet.find((v) => v.id === vehicleId) ?? CONFIG.fleet[0];
   const sym = CONFIG.currencySymbol;
   const km = Math.max(0, Number(distanceKm) || 0);
@@ -58,6 +95,35 @@ export function estimateFare({ mode, distanceKm = 0, hours = 3, stopCount = 0, v
     }
   }
 
+  const pickupTiming = classifyDepartureTime(pickupTime);
+  if (pickupTiming.surcharge > 0) {
+    items.push({
+      label: `${pickupTiming.shortLabel} departure (${pickupTime})`,
+      amount: Math.round(pickupTiming.surcharge),
+    });
+  } else if (pickupTime) {
+    items.push({
+      label: `Off-peak departure (${pickupTime})`,
+      amount: 0,
+    });
+  }
+
+  let returnTiming = null;
+  if (mode === "twoway") {
+    returnTiming = classifyDepartureTime(returnTime);
+    if (returnTiming.surcharge > 0) {
+      items.push({
+        label: `${returnTiming.shortLabel} return (${returnTime})`,
+        amount: Math.round(returnTiming.surcharge),
+      });
+    } else if (returnTime) {
+      items.push({
+        label: `Off-peak return (${returnTime})`,
+        amount: 0,
+      });
+    }
+  }
+
   const total = items.reduce((sum, item) => sum + item.amount, 0);
   return {
     total,
@@ -65,5 +131,7 @@ export function estimateFare({ mode, distanceKm = 0, hours = 3, stopCount = 0, v
     symbol: sym,
     items,
     vehicle,
+    pickupTiming,
+    returnTiming,
   };
 }

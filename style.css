@@ -216,7 +216,8 @@ button {
 }
 
 .step-pill {
-  padding: 5px 6px;
+  width: 100%;
+  padding: 6px 6px;
   border-radius: 8px;
   background: var(--chip);
   color: var(--muted);
@@ -226,6 +227,22 @@ button {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  transition: background 0.15s, color 0.15s, opacity 0.15s;
+}
+
+.step-pill:not(:disabled):not(.is-active):hover {
+  background: var(--line);
+  color: var(--fg);
+}
+
+.step-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.step-pill:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 
 .step-pill.is-active {
@@ -400,6 +417,60 @@ button {
   background: var(--chip);
   font-size: 12px;
   color: var(--fg);
+}
+
+.timing-notice {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.timing-notice--offpeak {
+  background: rgba(27, 122, 74, 0.08);
+  border-color: rgba(27, 122, 74, 0.22);
+}
+
+.timing-notice--peak {
+  background: rgba(217, 119, 6, 0.11);
+  border-color: rgba(217, 119, 6, 0.30);
+}
+
+.timing-notice--midnight {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.32);
+}
+
+:root[data-theme="night"] .timing-notice--offpeak {
+  background: rgba(78, 196, 131, 0.10);
+  border-color: rgba(78, 196, 131, 0.25);
+}
+
+:root[data-theme="night"] .timing-notice--peak {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.32);
+}
+
+:root[data-theme="night"] .timing-notice--midnight {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.34);
+}
+
+.timing-notice-title {
+  font-weight: 700;
+  color: var(--fg);
+}
+
+.timing-notice-current {
+  color: var(--fg);
+}
+
+.timing-notice-bands {
+  color: var(--muted);
+  font-size: 10.5px;
 }
 
 .status-msg {

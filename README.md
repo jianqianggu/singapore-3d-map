@@ -26,6 +26,10 @@ export const CONFIG = {
   email: "bookings@offline.sg",  // Booking email; "" hides Email button
   currency: "SGD",
   currencySymbol: "S$",
+  timing: {
+    peakSurcharge: 15,      // 07:00–09:29 and 17:00–19:59
+    midnightSurcharge: 25,  // 23:00–06:59
+  },
   fleet: [
     { id: "minibus13", name: "13-Seater Minibus", seats: 13, luggage: "10 bags", base: 55,  perKm: 1.5, perHour: 65,  extraStop: 15, minHours: 3 },
     { id: "midibus23", name: "23-Seater Midibus", seats: 23, luggage: "16 bags", base: 75,  perKm: 2.0, perHour: 85,  extraStop: 20, minHours: 3 },
@@ -36,9 +40,10 @@ export const CONFIG = {
 
 ### Pricing Formulas (`src/pricing.js`)
 
-- **One-way / Multi-stop:** `base + round(distanceKm × perKm) + extraStops × extraStop`
-- **Two-way (Return):** `2 × round(base + distanceKm × perKm) + extraStops × extraStop`
-- **Hourly Disposal:** `max(hours, minHours) × perHour + extraStops × extraStop`
+- **One-way / Multi-stop:** `base + round(distanceKm × perKm) + extraStops × extraStop + departureSurcharge`
+- **Two-way (Return):** `2 × round(base + distanceKm × perKm) + extraStops × extraStop + departureSurcharge + returnSurcharge`
+- **Hourly Disposal:** `max(hours, minHours) × perHour + extraStops × extraStop + departureSurcharge`
+- **Departure-time bands:** Peak (`07:00–09:30` & `17:00–20:00`: `+S$15`), Late-night (`23:00–07:00`: `+S$25`), Off-peak (`S$0`). A live notice on Step 1 warns users when departure timing affects the fare, and the clickable 3-step header lets them jump directly between completed steps.
 
 ### URL Parameters
 

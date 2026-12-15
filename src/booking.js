@@ -1,6 +1,6 @@
 import { CONFIG, resolveContact } from "./config.js";
 import { inSingapore, reverseGeocode, searchPlaces } from "./geocode.js";
-import { estimateFare } from "./pricing.js";
+import { classifyDepartureTime, estimateFare } from "./pricing.js";
 import { fetchRoute } from "./routing.js";
 
 const MODES = [
@@ -305,6 +305,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       hours: state.hours,
       stopCount: activeExtraStopsCount(),
       vehicleId: state.vehicleId,
+      pickupTime: state.time,
+      returnTime: state.returnTime,
     });
 
     const lines = [`*${CONFIG.brand} — Booking Request*`, `Mode: ${MODE_NAMES[state.mode]}`];
@@ -317,9 +319,17 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       lines.push(`${roleLabel}: ${stop.label || "Selected point"}${coords}`);
     });
 
-    lines.push(`Pickup time: ${state.date} ${state.time}`);
-    if (state.mode === "twoway") {
-      lines.push(`Return time: ${state.returnDate} ${state.returnTime}`);
+    const pickupBand =
+      fare.pickupTiming.surcharge > 0
+        ? `${fare.pickupTiming.shortLabel} +${fare.symbol}${fare.pickupTiming.surcharge}`
+        : fare.pickupTiming.shortLabel;
+    lines.push(`Pickup time: ${state.date} ${state.time} (${pickupBand})`);
+    if (state.mode === "twoway" && fare.returnTiming) {
+      const returnBand =
+        fare.returnTiming.surcharge > 0
+          ? `${fare.returnTiming.shortLabel} +${fare.symbol}${fare.returnTiming.surcharge}`
+          : fare.returnTiming.shortLabel;
+      lines.push(`Return time: ${state.returnDate} ${state.returnTime} (${returnBand})`);
     } else if (state.mode === "disposal") {
       lines.push(`Charter duration: ${state.hours} hours`);
     }
@@ -335,14 +345,53 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function renderStepsHeader() {
+    const canAdvance = canProceedToEstimate();
     const labels = ["1. Route & Mode", "2. Bus & Price", "3. Confirm"];
     stepsEl.innerHTML = labels
       .map((label, idx) => {
         const num = idx + 1;
         const cls = num === state.step ? "is-active" : num < state.step ? "is-done" : "";
-        return `<span class="step-pill ${cls}">${label}</span>`;
+        const disabled = num > 1 && !canAdvance;
+        const current = num === state.step ? 'aria-current="step"' : "";
+        const tip = disabled ? 'title="Set pickup and drop-off first"' : "";
+        return `<button type="button" class="step-pill ${cls}" data-step="${num}" ${disabled ? "disabled" : ""} ${current} ${tip}>${label}</button>`;
       })
       .join("");
+
+    stepsEl.querySelectorAll(".step-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const num = Number(btn.dataset.step);
+        if (num === state.step || (num > 1 && !canProceedToEstimate())) return;
+        exitPickMode(false);
+        state.step = num;
+        if (num === 3) state.copied = false;
+        render();
+      });
+    });
+  }
+
+  function buildTimingNoticeMarkup() {
+    const pickupTiming = classifyDepartureTime(state.time);
+    const returnTiming = state.mode === "twoway" ? classifyDepartureTime(state.returnTime) : null;
+    const activeBand =
+      pickupTiming.band === "midnight" || returnTiming?.band === "midnight"
+        ? "midnight"
+        : pickupTiming.band === "peak" || returnTiming?.band === "peak"
+          ? "peak"
+          : "offpeak";
+    const sym = CONFIG.currencySymbol;
+    const impact = (t) => (t.surcharge > 0 ? `+${sym}${t.surcharge}` : "standard rate");
+    const status =
+      state.mode === "twoway" && returnTiming
+        ? `Depart ${esc(state.time)}: <strong>${esc(pickupTiming.shortLabel)} (${impact(pickupTiming)})</strong> · Return ${esc(state.returnTime)}: <strong>${esc(returnTiming.shortLabel)} (${impact(returnTiming)})</strong>`
+        : `Departure ${esc(state.time)}: <strong>${esc(pickupTiming.label)} (${impact(pickupTiming)})</strong>`;
+    return `
+      <div class="timing-notice timing-notice--${activeBand}" id="timing-notice">
+        <div class="timing-notice-title">Departure time affects bus price</div>
+        <div class="timing-notice-current">${status}</div>
+        <div class="timing-notice-bands">Peak 07:00–09:30 &amp; 17:00–20:00 (+${sym}${CONFIG.timing.peakSurcharge}) · Late-night 23:00–07:00 (+${sym}${CONFIG.timing.midnightSurcharge}) · Off-peak (${sym}0)</div>
+      </div>
+    `;
   }
 
   function renderStep1() {
@@ -472,6 +521,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       ${scheduleExtra}
 
+      ${buildTimingNoticeMarkup()}
+
       ${state.statusMsg ? `<p class="status-msg">${esc(state.statusMsg)}</p>` : ""}
       ${routeSummary}
 
@@ -551,6 +602,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           state.route = null;
           const nextBtn = bodyEl.querySelector("#to-step-2");
           if (nextBtn) nextBtn.disabled = !canProceedToEstimate();
+          renderStepsHeader();
         }
         clearTimeout(searchTimer);
         searchAbort?.abort();
@@ -582,9 +634,27 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.date = e.target.value;
       if (state.returnDate < state.date) state.returnDate = state.date;
     });
-    bodyEl.querySelector("#pickup-time")?.addEventListener("change", (e) => (state.time = e.target.value));
+    const syncTimingNotice = () => {
+      const box = bodyEl.querySelector("#timing-notice");
+      if (box) box.outerHTML = buildTimingNoticeMarkup();
+    };
+    bodyEl.querySelector("#pickup-time")?.addEventListener("input", (e) => {
+      state.time = e.target.value;
+      syncTimingNotice();
+    });
+    bodyEl.querySelector("#pickup-time")?.addEventListener("change", (e) => {
+      state.time = e.target.value;
+      render();
+    });
     bodyEl.querySelector("#return-date")?.addEventListener("change", (e) => (state.returnDate = e.target.value));
-    bodyEl.querySelector("#return-time")?.addEventListener("change", (e) => (state.returnTime = e.target.value));
+    bodyEl.querySelector("#return-time")?.addEventListener("input", (e) => {
+      state.returnTime = e.target.value;
+      syncTimingNotice();
+    });
+    bodyEl.querySelector("#return-time")?.addEventListener("change", (e) => {
+      state.returnTime = e.target.value;
+      render();
+    });
     bodyEl.querySelector("#disposal-hours")?.addEventListener("change", (e) => {
       state.hours = Number(e.target.value);
       render();
@@ -602,14 +672,32 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const stopCount = activeExtraStopsCount();
     const quotes = CONFIG.fleet.map((bus) => ({
       bus,
-      fare: estimateFare({ mode: state.mode, distanceKm, hours: state.hours, stopCount, vehicleId: bus.id }),
+      fare: estimateFare({
+        mode: state.mode,
+        distanceKm,
+        hours: state.hours,
+        stopCount,
+        vehicleId: bus.id,
+        pickupTime: state.time,
+        returnTime: state.returnTime,
+      }),
     }));
     const selected = quotes.find((q) => q.bus.id === state.vehicleId) ?? quotes[0];
 
+    const sym = selected.fare.symbol;
+    const depBadge =
+      selected.fare.pickupTiming.surcharge > 0
+        ? `${selected.fare.pickupTiming.shortLabel} +${sym}${selected.fare.pickupTiming.surcharge}`
+        : selected.fare.pickupTiming.shortLabel;
+    const timingLabel =
+      state.mode === "twoway" && selected.fare.returnTiming
+        ? `Depart ${state.time} (${depBadge}) · Return ${state.returnTime} (${selected.fare.returnTiming.surcharge > 0 ? `${selected.fare.returnTiming.shortLabel} +${sym}${selected.fare.returnTiming.surcharge}` : selected.fare.returnTiming.shortLabel})`
+        : `Depart ${state.time} (${depBadge})`;
+
     const routeSummary =
       state.mode === "disposal"
-        ? `${MODE_NAMES[state.mode]} · ${state.hours} hrs`
-        : `${MODE_NAMES[state.mode]} · ${distanceKm.toFixed(1)} km (~${state.route?.durationMin ?? 0} min)`;
+        ? `${MODE_NAMES[state.mode]} · ${state.hours} hrs · ${timingLabel}`
+        : `${MODE_NAMES[state.mode]} · ${distanceKm.toFixed(1)} km · ${timingLabel}`;
 
     const cardsHtml = quotes
       .map(
@@ -631,7 +719,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         (item) => `
           <div class="fare-row">
             <span>${esc(item.label)}</span>
-            <span>${selected.fare.symbol}${item.amount}</span>
+            <span>${item.amount > 0 ? `${selected.fare.symbol}${item.amount}` : `${selected.fare.symbol}0`}</span>
           </div>
         `
       )
@@ -710,6 +798,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       hours: state.hours,
       stopCount: activeExtraStopsCount(),
       vehicleId: state.vehicleId,
+      pickupTime: state.time,
+      returnTime: state.returnTime,
     });
     const summaryText = formatSummary();
     const { whatsapp, email } = resolveContact();
@@ -722,17 +812,26 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const emailSubject = `${CONFIG.brand}: ${MODE_NAMES[state.mode]} (${state.date})`;
     const mailHref = email ? `mailto:${email}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(summaryText)}` : "";
 
+    const depTag =
+      fare.pickupTiming.surcharge > 0
+        ? `${fare.pickupTiming.shortLabel} +${fare.symbol}${fare.pickupTiming.surcharge}`
+        : fare.pickupTiming.shortLabel;
+    const retTag =
+      fare.returnTiming && fare.returnTiming.surcharge > 0
+        ? `${fare.returnTiming.shortLabel} +${fare.symbol}${fare.returnTiming.surcharge}`
+        : fare.returnTiming?.shortLabel;
+
     bodyEl.innerHTML = `
       <div class="confirm-card">
         <div class="confirm-head">
           <div>
             <strong>${esc(fare.vehicle.name)}</strong>
-            <span>${esc(MODE_NAMES[state.mode])} · ${esc(state.date)} ${esc(state.time)}</span>
+            <span>${esc(MODE_NAMES[state.mode])} · ${esc(state.date)} ${esc(state.time)} (${esc(depTag)})</span>
           </div>
           <div class="confirm-price">${fare.symbol}${fare.total}</div>
         </div>
         <ul class="confirm-stops">${stopsSummary}</ul>
-        ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(state.returnDate)} ${esc(state.returnTime)}</p>` : ""}
+        ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(state.returnDate)} ${esc(state.returnTime)} (${esc(retTag)})</p>` : ""}
         ${state.mode === "disposal" ? `<p class="confirm-meta">Duration: ${state.hours} hours</p>` : ""}
         ${state.route ? `<p class="confirm-meta">Route: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
         <p class="confirm-meta">Passengers: ${state.passengers}${state.notes.trim() ? ` · ${esc(state.notes.trim())}` : ""}</p>
