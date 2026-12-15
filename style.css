@@ -1,0 +1,109 @@
+:root {
+  --bg: #f2f0eb;
+  --card: rgba(255, 255, 255, 0.82);
+  --fg: #1d232b;
+  --muted: #6b7380;
+  --line: rgba(20, 30, 40, 0.1);
+  --accent: #2f7d4f;
+  --chip: rgba(20, 30, 40, 0.06);
+  color-scheme: light;
+}
+
+:root[data-theme="night"] {
+  --bg: #11161d;
+  --card: rgba(22, 28, 36, 0.82);
+  --fg: #e4e9ef;
+  --muted: #8b95a3;
+  --line: rgba(255, 255, 255, 0.1);
+  --accent: #6cc18c;
+  --chip: rgba(255, 255, 255, 0.07);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#map { position: fixed; inset: 0; }
+
+.panel {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  width: min(320px, calc(100vw - 32px));
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.12);
+  display: grid;
+  gap: 12px;
+}
+
+.panel h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+.panel header p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+.places { display: flex; flex-wrap: wrap; gap: 6px; }
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+
+.places button,
+.chip {
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: var(--chip);
+  font-size: 13px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.places button:hover,
+.chip:hover { background: var(--line); }
+
+.chip[aria-pressed="true"] { background: var(--accent); color: #fff; }
+
+.controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--chip);
+}
+
+.segmented button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--card);
+  color: var(--fg);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+:root[data-theme="night"] .maplibregl-ctrl-group { background: #1c232c; }
+:root[data-theme="night"] .maplibregl-ctrl-group button + button { border-top-color: #2a323d; }
+:root[data-theme="night"] .maplibregl-ctrl-icon { filter: invert(1); }
+:root[data-theme="night"] .maplibregl-ctrl-attrib { background: rgba(17, 22, 29, 0.7); color: #8b95a3; }
+:root[data-theme="night"] .maplibregl-ctrl-attrib a { color: #aeb8c4; }
+
+@media (max-width: 520px) {
+  .panel { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); }
+}

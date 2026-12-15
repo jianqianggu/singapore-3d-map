@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Singapore 3D Map</title>
+<meta name="theme-color" content="#f2f0eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#11161d" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<aside class="panel">
+  <header>
+    <h1>Singapore 3D</h1>
+    <p>OpenStreetMap · MapLibre · WebGL trees</p>
+  </header>
+  <nav class="places" id="places" aria-label="Jump to a place"></nav>
+  <div class="controls">
+    <div class="segmented" role="group" aria-label="Theme">
+      <button type="button" data-mode="auto">Auto</button>
+      <button type="button" data-mode="day">Day</button>
+      <button type="button" data-mode="night">Night</button>
+    </div>
+    <button type="button" id="trees" class="chip" aria-pressed="true">Trees</button>
+    <button type="button" id="orbit" class="chip" aria-pressed="false">Orbit</button>
+  </div>
+</aside>
+
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
