@@ -26,6 +26,7 @@ const state = {
   placedAt: null,
   dirty: true,
   updateToken: 0,
+  treeTimer: 0,
 };
 
 const resolvedMode = () => (state.mode === "auto" ? (darkQuery.matches ? "night" : "day") : state.mode);
@@ -77,19 +78,26 @@ async function start() {
   map.on("sourcedata", (event) => {
     if (event.sourceId === "openmaptiles" && event.isSourceLoaded) state.dirty = true;
   });
-  map.on("idle", updateTrees);
+  map.on("movestart", () => clearTimeout(state.treeTimer));
+  map.on("idle", () => scheduleTrees(120));
 
   setupUi(map);
+}
+
+function scheduleTrees(delay = 120) {
+  clearTimeout(state.treeTimer);
+  state.treeTimer = setTimeout(updateTrees, delay);
 }
 
 // Recompute trees around the camera when it has moved far enough or new tiles arrived.
 async function updateTrees() {
   const map = state.map;
+  if (!map || !state.trees.visible || map.isMoving()) return;
   const zoom = map.getZoom();
-  if (zoom < 14) return;
+  if (zoom < 14.5) return;
 
   const rawCenter = toLocal(map.getCenter().toArray());
-  const radius = Math.min(Math.max(1400 * 2 ** (16 - zoom), 650), 2200);
+  const radius = Math.min(Math.max(1200 * 2 ** (16 - zoom), 550), 1600);
   const bearingRad = (map.getBearing() * Math.PI) / 180;
   const shift = radius * 0.35 * Math.min(map.getPitch() / 60, 1);
   const center = [
@@ -103,11 +111,20 @@ async function updateTrees() {
 
   state.dirty = false;
   state.placedAt = { center, radius };
+  const bounds = map.getBounds();
+  const sw = toLocal(bounds.getSouthWest().toArray());
+  const ne = toLocal(bounds.getNorthEast().toArray());
+  const viewBox = [
+    Math.min(sw[0], ne[0]) - 200,
+    Math.min(sw[1], ne[1]) - 200,
+    Math.max(sw[0], ne[0]) + 200,
+    Math.max(sw[1], ne[1]) + 200,
+  ];
   const token = ++state.updateToken;
   const t0 = performance.now();
   const result = await loadCanopyCrowns(center, radius);
   if (token !== state.updateToken) return;
-  const data = placeTrees(map, center, radius, result.available ? result.tiles : null);
+  const data = placeTrees(map, center, radius, result.available ? result.tiles : null, viewBox);
   state.trees.setTrees(data);
   console.debug(`placed ${data.length / 8} trees in ${(performance.now() - t0).toFixed(0)} ms`);
 }
@@ -148,6 +165,10 @@ function setupUi(map) {
     const on = treesButton.getAttribute("aria-pressed") !== "true";
     treesButton.setAttribute("aria-pressed", String(on));
     state.trees.setVisible(on);
+    if (on) {
+      state.dirty = true;
+      scheduleTrees(0);
+    }
   });
 
   // Orbit: slowly rotate the camera until the user touches the map.

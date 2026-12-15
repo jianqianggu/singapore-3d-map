@@ -1,8 +1,8 @@
 // A MapLibre custom layer that draws low-poly 3D trees with WebGL2 instancing.
 //
 // It renders in "3d" mode, so it shares the depth buffer with the fill-extrusion buildings and
-// trees and buildings hide each other correctly. Each tree is a hexagonal trunk plus a lumpy,
-// faceted icosphere crown, with a soft blob shadow cast away from the sun.
+// trees and buildings hide each other correctly. Each tree is a 4-sided trunk plus an organic
+// 20-face icosahedron crown with precomputed flat normals, backface culling, and soft day shadows.
 
 import { ORIGIN_MERC, METER } from "./placement.js";
 
@@ -16,9 +16,7 @@ layout(location = 2) in vec4 a_inst0;    // x, y (local metres), height, crown w
 layout(location = 3) in vec4 a_inst1;    // rotation, seed, crown flatness, kind
 uniform mat4 u_matrix;
 uniform float u_grow;
-out vec3 v_pos;
 out vec3 v_normal;
-out vec3 v_center;
 out float v_part;
 out float v_seed;
 out float v_rel;
@@ -32,26 +30,23 @@ void main() {
   mat2 rot = mat2(c, s, -s, c);
 
   vec3 p;
-  vec3 n = a_normal;
+  vec3 n;
   if (a_pos.w < 0.5) {
     float r = (0.16 + a_inst0.z * 0.013) * u_grow;
     p = vec3(a_pos.xy * r, a_pos.z * crownZ);
+    n = a_normal;
     v_rel = -1.0;
   } else {
     vec3 scale = vec3(w * 0.5, w * 0.5, rz);
-    // Lumpy crown: wobble each vertex by a hash of its direction and the tree's seed. Shared
-    // corners get the same wobble, so the mesh stays watertight.
-    float wobble = 1.0 + 0.14 * sin(dot(a_pos.xyz, vec3(12.9898, 78.233, 37.719)) * 3.1 + a_inst1.y * 61.0);
-    p = a_pos.xyz * scale * wobble + vec3(0.0, 0.0, crownZ);
+    p = a_pos.xyz * scale + vec3(0.0, 0.0, crownZ);
+    n = normalize(a_normal / scale);
     v_rel = a_pos.z;
   }
   p.xy = rot * p.xy;
   n.xy = rot * n.xy;
 
   vec3 world = p + vec3(a_inst0.xy, 0.0);
-  v_pos = world;
   v_normal = n;
-  v_center = vec3(a_inst0.xy, crownZ);
   v_part = a_pos.w;
   v_seed = a_inst1.y;
   gl_Position = u_matrix * vec4(world, 1.0);
@@ -59,9 +54,7 @@ void main() {
 
 const TREE_FRAGMENT = `#version 300 es
 precision highp float;
-in vec3 v_pos;
 in vec3 v_normal;
-in vec3 v_center;
 in float v_part;
 in float v_seed;
 in float v_rel;
@@ -79,17 +72,13 @@ vec3 leaf(float seed) {
 }
 
 void main() {
-  vec3 n;
+  vec3 n = normalize(v_normal);
   vec3 base;
-  float ao = 1.0;
+  float ao;
   if (v_part > 0.5) {
-    // Faceted look: the true face normal from screen-space derivatives, pointed outwards.
-    n = normalize(cross(dFdx(v_pos), dFdy(v_pos)));
-    if (dot(n, v_pos - v_center) < 0.0) n = -n;
     base = leaf(v_seed);
     ao = mix(0.55, 1.0, smoothstep(-0.9, 0.5, v_rel));
   } else {
-    n = normalize(v_normal);
     base = vec3(0.42, 0.31, 0.22);
     ao = 0.8;
   }
@@ -140,56 +129,79 @@ void main() {
 
 // --- Geometry ------------------------------------------------------------------------------
 
-function icosphere() {
+function sub(a, b) {
+  return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+}
+
+function cross(a, b) {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+function dot(a, b) {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function icosahedron() {
   const t = (1 + Math.sqrt(5)) / 2;
-  let verts = [
+  const verts = [
     [-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t],
     [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1],
   ].map((v) => {
     const l = Math.hypot(...v);
-    return v.map((x) => x / l);
+    const u = v.map((x) => x / l);
+    const wobble = 1 + 0.08 * Math.sin(u[0] * 12.9898 + u[1] * 78.233 + u[2] * 37.719);
+    return [u[0] * wobble, u[1] * wobble, u[2] * wobble];
   });
-  let faces = [
+  const faces = [
     [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2],
     [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5],
     [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
   ];
-  // One subdivision: 80 faces.
-  const cache = new Map();
-  const mid = (a, b) => {
-    const key = a < b ? `${a},${b}` : `${b},${a}`;
-    if (!cache.has(key)) {
-      const m = verts[a].map((x, i) => (x + verts[b][i]) / 2);
-      const l = Math.hypot(...m);
-      verts.push(m.map((x) => x / l));
-      cache.set(key, verts.length - 1);
-    }
-    return cache.get(key);
-  };
-  faces = faces.flatMap(([a, b, c]) => {
-    const ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
-    return [[a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]];
-  });
   return { verts, faces };
 }
 
-function buildTreeMesh() {
+export function buildTreeMesh() {
   const data = [];
   const push = (p, part, n) => data.push(p[0], p[1], p[2], part, n[0], n[1], n[2]);
 
-  // Trunk: open hexagonal prism, z 0..1.
-  const sides = 6;
+  // Emit a triangle wound CCW in MapLibre's left-handed Mercator frame (det < 0) with outward normal.
+  const emitTri = (p0, p1, p2, outward, part) => {
+    let a = p0, b = p1, c = p2;
+    let cr = cross(sub(b, a), sub(c, a));
+    if (dot(cr, outward) > 0) {
+      b = p2;
+      c = p1;
+      cr = [-cr[0], -cr[1], -cr[2]];
+    }
+    const len = Math.hypot(cr[0], cr[1], cr[2]) || 1;
+    const n = [-cr[0] / len, -cr[1] / len, -cr[2] / len];
+    push(a, part, n);
+    push(b, part, n);
+    push(c, part, n);
+  };
+
+  // Trunk: 4-sided prism, z 0..1 (8 triangles).
+  const sides = 4;
   for (let i = 0; i < sides; i++) {
-    const a0 = (i / sides) * Math.PI * 2, a1 = ((i + 1) / sides) * Math.PI * 2;
-    const p0 = [Math.cos(a0), Math.sin(a0)], p1 = [Math.cos(a1), Math.sin(a1)];
-    const am = (a0 + a1) / 2, n = [Math.cos(am), Math.sin(am), 0];
-    const quad = [[...p0, 0], [...p1, 0], [...p1, 1], [...p0, 0], [...p1, 1], [...p0, 1]];
-    for (const q of quad) push(q, 0, n);
+    const a0 = (i / sides) * Math.PI * 2 + Math.PI / 4;
+    const a1 = ((i + 1) / sides) * Math.PI * 2 + Math.PI / 4;
+    const p0 = [Math.cos(a0), Math.sin(a0), 0];
+    const p1 = [Math.cos(a1), Math.sin(a1), 0];
+    const p2 = [Math.cos(a1), Math.sin(a1), 1];
+    const p3 = [Math.cos(a0), Math.sin(a0), 1];
+    const am = (a0 + a1) / 2;
+    const outward = [Math.cos(am), Math.sin(am), 0];
+    emitTri(p0, p1, p2, outward, 0);
+    emitTri(p0, p2, p3, outward, 0);
   }
 
-  // Crown: unit icosphere (normals are recomputed per-fragment).
-  const { verts, faces } = icosphere();
-  for (const face of faces) for (const index of face) push(verts[index], 1, verts[index]);
+  // Crown: 20-face organic icosahedron (20 triangles).
+  const { verts, faces } = icosahedron();
+  for (const [ia, ib, ic] of faces) {
+    const p0 = verts[ia], p1 = verts[ib], p2 = verts[ic];
+    const outward = [p0[0] + p1[0] + p2[0], p0[1] + p1[1] + p2[1], p0[2] + p1[2] + p2[2]];
+    emitTri(p0, p1, p2, outward, 1);
+  }
 
   return { data: new Float32Array(data), count: data.length / 7 };
 }
@@ -216,14 +228,14 @@ function program(gl, vertex, fragment) {
   return { program: result, uniforms };
 }
 
-function multiply(a, b) {
-  const out = new Float64Array(16);
+function multiply(a, b, out64, out32) {
   for (let c = 0; c < 4; c++) {
+    const c4 = c * 4;
     for (let r = 0; r < 4; r++) {
-      out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+      out64[c4 + r] = a[r] * b[c4] + a[4 + r] * b[c4 + 1] + a[8 + r] * b[c4 + 2] + a[12 + r] * b[c4 + 3];
     }
   }
-  return out;
+  out32.set(out64);
 }
 
 // Local metres -> mercator: translate to the origin, then scale metres to mercator units.
@@ -244,6 +256,8 @@ export class TreeLayer {
     this.count = 0;
     this.night = false;
     this.visible = true;
+    this._m64 = new Float64Array(16);
+    this._m32 = new Float32Array(16);
     // Direction towards the sun in local metres (x east, y south, z up): high, from the north-west.
     const sun = [-0.45, -0.55, 0.85];
     const l = Math.hypot(...sun);
@@ -326,34 +340,40 @@ export class TreeLayer {
   render(gl, args) {
     if (this.disabled || !this.visible || !this.count) return;
     const zoom = this.map.getZoom();
-    const grow = Math.min(Math.max((zoom - 14) / 1.2, 0), 1);
+    const grow = Math.min(Math.max((zoom - 14.5) / 1.0, 0), 1);
     if (grow <= 0) return;
 
     const projection = args?.defaultProjectionData?.mainMatrix ?? args?.modelViewProjectionMatrix ?? args;
-    const matrix = new Float32Array(multiply(projection, LOCAL_TO_MERCATOR));
+    multiply(projection, LOCAL_TO_MERCATOR, this._m64, this._m32);
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
-    gl.disable(gl.CULL_FACE);
     gl.disable(gl.STENCIL_TEST);
 
-    // Soft ground shadows: blended, depth-tested against buildings, not written to depth.
-    const shadow = this.shadowProgram;
-    gl.useProgram(shadow.program);
-    gl.uniformMatrix4fv(shadow.uniforms.u_matrix, false, matrix);
-    gl.uniform3fv(shadow.uniforms.u_sun, this.sun);
-    gl.uniform1f(shadow.uniforms.u_grow, grow);
-    gl.uniform1f(shadow.uniforms.u_alpha, this.night ? 0.12 : 0.2);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    gl.bindVertexArray(this.shadowVao);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.count);
+    // Soft ground shadows in daytime when zoomed in enough to see them.
+    if (!this.night && zoom >= 15.2) {
+      const shadow = this.shadowProgram;
+      const alpha = Math.min((zoom - 15.2) / 0.8, 1) * 0.2;
+      gl.disable(gl.CULL_FACE);
+      gl.useProgram(shadow.program);
+      gl.uniformMatrix4fv(shadow.uniforms.u_matrix, false, this._m32);
+      gl.uniform3fv(shadow.uniforms.u_sun, this.sun);
+      gl.uniform1f(shadow.uniforms.u_grow, grow);
+      gl.uniform1f(shadow.uniforms.u_alpha, alpha);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.bindVertexArray(this.shadowVao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.count);
+    }
 
-    // Trees: opaque, written to depth.
+    // Trees: opaque, backface-culled, written to depth.
     const tree = this.treeProgram;
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
+    gl.frontFace(gl.CCW);
     gl.useProgram(tree.program);
-    gl.uniformMatrix4fv(tree.uniforms.u_matrix, false, matrix);
+    gl.uniformMatrix4fv(tree.uniforms.u_matrix, false, this._m32);
     gl.uniform3fv(tree.uniforms.u_sun, this.sun);
     gl.uniform1f(tree.uniforms.u_grow, grow);
     gl.uniform1f(tree.uniforms.u_night, this.night ? 1 : 0);
@@ -362,6 +382,7 @@ export class TreeLayer {
     gl.bindVertexArray(this.treeVao);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, this.meshCount, this.count);
 
+    gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(null);
   }
 }

@@ -13,7 +13,7 @@
 
 export const ORIGIN = [103.82, 1.35];
 
-const MAX_TREES = 32_000;
+const MAX_TREES = 8_000;
 
 const ROAD_HALF_WIDTH = {
   motorway: 11, trunk: 9, primary: 8, secondary: 6.5, tertiary: 5.5, minor: 4, busway: 4,
@@ -39,6 +39,9 @@ export const ORIGIN_MERC = [mercX(ORIGIN[0]), mercY(ORIGIN[1])];
 export const METER = 1 / (EARTH_CIRCUMFERENCE * Math.cos((ORIGIN[1] * Math.PI) / 180));
 
 export const toLocal = ([lng, lat]) => [(mercX(lng) - ORIGIN_MERC[0]) / METER, (mercY(lat) - ORIGIN_MERC[1]) / METER];
+
+const toLng = (x) => (ORIGIN_MERC[0] + x * METER) * 360 - 180;
+const toLat = (y) => (2 * Math.atan(Math.exp((0.5 - (ORIGIN_MERC[1] + y * METER)) * 2 * Math.PI)) - Math.PI / 2) * (180 / Math.PI);
 
 // --- Small utilities -----------------------------------------------------------------------
 
@@ -68,16 +71,6 @@ class Grid {
       }
     }
   }
-  /** Items in the cells overlapping a square of half-size `r` around (x, y). */
-  *near(x, y, r = 0) {
-    const c = this.cell;
-    for (let ix = Math.floor((x - r) / c); ix <= Math.floor((x + r) / c); ix++) {
-      for (let iy = Math.floor((y - r) / c); iy <= Math.floor((y + r) / c); iy++) {
-        const bucket = this.buckets.get(this.key(ix, iy));
-        if (bucket) yield* bucket;
-      }
-    }
-  }
 }
 
 function insideRings(x, y, rings) {
@@ -96,11 +89,24 @@ function clamp(value, low, high) {
   return Math.min(Math.max(value, low), high);
 }
 
-function segmentDistance(x, y, ax, ay, bx, by) {
+function segmentDistanceSq(x, y, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
   let t = len ? ((x - ax) * dx + (y - ay) * dy) / len : 0;
   t = Math.max(0, Math.min(1, t));
-  return Math.hypot(x - ax - dx * t, y - ay - dy * t);
+  const px = x - ax - dx * t, py = y - ay - dy * t;
+  return px * px + py * py;
+}
+
+function outsideLngLat(points, minLng, minLat, maxLng, maxLat) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (p[0] < x0) x0 = p[0];
+    if (p[1] < y0) y0 = p[1];
+    if (p[0] > x1) x1 = p[0];
+    if (p[1] > y1) y1 = p[1];
+  }
+  return x1 < minLng || x0 > maxLng || y1 < minLat || y0 > maxLat;
 }
 
 function bbox(points) {
@@ -133,19 +139,29 @@ function lines(geometry) {
  * @param center [x, y] in local metres
  * @param radius metres around the centre to fill
  * @param {Float32Array[] | null} canopyTiles decoded real canopy crown tiles (x, y, height, radius)
+ * @param {[number, number, number, number] | null} viewBox optional [minX, minY, maxX, maxY] in local metres
  * @returns Float32Array of 8 floats per tree: x, y, height, width, rotation, seed, flatness, kind
  */
-export function placeTrees(map, center, radius, canopyTiles = null) {
+export function placeTrees(map, center, radius, canopyTiles = null, viewBox = null) {
   const [cx, cy] = center;
-  const reach = radius + 40;
+  const minLX = viewBox ? Math.max(cx - radius, viewBox[0]) : cx - radius;
+  const maxLX = viewBox ? Math.min(cx + radius, viewBox[2]) : cx + radius;
+  const minLY = viewBox ? Math.max(cy - radius, viewBox[1]) : cy - radius;
+  const maxLY = viewBox ? Math.min(cy + radius, viewBox[3]) : cy + radius;
+  if (minLX > maxLX || minLY > maxLY) return new Float32Array(0);
+
+  const rMinX = minLX - 40, rMaxX = maxLX + 40, rMinY = minLY - 40, rMaxY = maxLY + 40;
+  const minLng = toLng(rMinX) - 0.002, maxLng = toLng(rMaxX) + 0.002;
+  const minLat = toLat(rMaxY) - 0.002, maxLat = toLat(rMinY) + 0.002;
   const inReach = ([minX, minY, maxX, maxY]) =>
-    maxX >= cx - reach && minX <= cx + reach && maxY >= cy - reach && minY <= cy + reach;
+    maxX >= rMinX && minX <= rMaxX && maxY >= rMinY && minY <= rMaxY;
   const query = (sourceLayer) => map.querySourceFeatures("openmaptiles", { sourceLayer });
 
   // Buildings
   const buildings = new Grid(40);
   for (const feature of query("building")) {
     for (const rings of polygons(feature.geometry)) {
+      if (outsideLngLat(rings[0], minLng, minLat, maxLng, maxLat)) continue;
       const local = rings.map((ring) => ring.map(toLocal));
       const box = bbox(local[0]);
       if (!inReach(box)) continue;
@@ -153,7 +169,11 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
     }
   }
   const inBuilding = (x, y) => {
-    for (const b of buildings.near(x, y)) {
+    const ix = Math.floor(x / 40), iy = Math.floor(y / 40);
+    const bucket = buildings.buckets.get(buildings.key(ix, iy));
+    if (!bucket) return false;
+    for (let i = 0; i < bucket.length; i++) {
+      const b = bucket[i];
       const [minX, minY, maxX, maxY] = b.box;
       if (x >= minX && x <= maxX && y >= minY && y <= maxY && insideRings(x, y, b.rings)) return true;
     }
@@ -165,6 +185,7 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
   for (const feature of query("water")) {
     if (feature.properties?.brunnel === "tunnel") continue;
     for (const rings of polygons(feature.geometry)) {
+      if (outsideLngLat(rings[0], minLng, minLat, maxLng, maxLat)) continue;
       const local = rings.map((ring) => ring.map(toLocal));
       const box = bbox(local[0]);
       if (!inReach(box)) continue;
@@ -172,7 +193,11 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
     }
   }
   const inWater = (x, y) => {
-    for (const w of water.near(x, y)) {
+    const ix = Math.floor(x / 40), iy = Math.floor(y / 40);
+    const bucket = water.buckets.get(water.key(ix, iy));
+    if (!bucket) return false;
+    for (let i = 0; i < bucket.length; i++) {
+      const w = bucket[i];
       const [minX, minY, maxX, maxY] = w.box;
       if (x >= minX && x <= maxX && y >= minY && y <= maxY && insideRings(x, y, w.rings)) return true;
     }
@@ -188,8 +213,9 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
     const half = ROAD_HALF_WIDTH[p.class];
     if (!half) continue;
     for (const line of lines(feature.geometry)) {
+      if (line.length < 2 || outsideLngLat(line, minLng, minLat, maxLng, maxLat)) continue;
       const local = line.map(toLocal);
-      if (local.length < 2 || !inReach(bbox(local))) continue;
+      if (!inReach(bbox(local))) continue;
       for (let i = 1; i < local.length; i++) {
         const [ax, ay] = local[i - 1], [bx, by] = local[i];
         segments.insert([ax, ay, bx, by, half], Math.min(ax, bx), Math.min(ay, by), Math.max(ax, bx), Math.max(ay, by));
@@ -198,8 +224,18 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
     }
   }
   const onRoad = (x, y, margin) => {
-    for (const [ax, ay, bx, by, half] of segments.near(x, y, 12)) {
-      if (segmentDistance(x, y, ax, ay, bx, by) < half + margin) return true;
+    const ix0 = Math.floor((x - 12) / 30), ix1 = Math.floor((x + 12) / 30);
+    const iy0 = Math.floor((y - 12) / 30), iy1 = Math.floor((y + 12) / 30);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const bucket = segments.buckets.get(segments.key(ix, iy));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const s = bucket[i];
+          const lim = s[4] + margin;
+          if (segmentDistanceSq(x, y, s[0], s[1], s[2], s[3]) < lim * lim) return true;
+        }
+      }
     }
     return false;
   };
@@ -208,10 +244,24 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
   const trees = [];
   const spacing = new Grid(8);
   const crowded = (x, y, gap) => {
-    for (const [tx, ty] of spacing.near(x, y, gap)) if (Math.hypot(tx - x, ty - y) < gap) return true;
+    const gap2 = gap * gap;
+    const ix0 = Math.floor((x - gap) / 8), ix1 = Math.floor((x + gap) / 8);
+    const iy0 = Math.floor((y - gap) / 8), iy1 = Math.floor((y + gap) / 8);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iy = iy0; iy <= iy1; iy++) {
+        const bucket = spacing.buckets.get(spacing.key(ix, iy));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const dx = bucket[i][0] - x, dy = bucket[i][1] - y;
+          if (dx * dx + dy * dy < gap2) return true;
+        }
+      }
+    }
     return false;
   };
-  const inRadius = (x, y) => Math.hypot(x - cx, y - cy) <= radius;
+  const rad2 = radius * radius;
+  const inRadius = (x, y) =>
+    x >= minLX && x <= maxLX && y >= minLY && y <= maxLY && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= rad2;
   const add = (x, y, kind, realHeight = 0, realRadius = 0) => {
     const r1 = hash(Math.round(x * 4), Math.round(y * 4), 11);
     const r2 = hash(Math.round(x * 4), Math.round(y * 4), 23);
@@ -292,12 +342,13 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
       for (const feature of query(area.sourceLayer)) {
         if (!area.test(feature.properties)) continue;
         for (const rings of polygons(feature.geometry)) {
+          if (outsideLngLat(rings[0], minLng, minLat, maxLng, maxLat)) continue;
           const local = rings.map((ring) => ring.map(toLocal));
           const [minX, minY, maxX, maxY] = bbox(local[0]);
           if (!inReach([minX, minY, maxX, maxY])) continue;
           const c = area.cell;
-          const x0 = Math.max(minX, cx - radius), x1 = Math.min(maxX, cx + radius);
-          const y0 = Math.max(minY, cy - radius), y1 = Math.min(maxY, cy + radius);
+          const x0 = Math.max(minX, minLX), x1 = Math.min(maxX, maxLX);
+          const y0 = Math.max(minY, minLY), y1 = Math.min(maxY, maxLY);
           for (let ix = Math.floor(x0 / c); ix <= Math.floor(x1 / c); ix++) {
             for (let iy = Math.floor(y0 / c); iy <= Math.floor(y1 / c); iy++) {
               if (hash(ix, iy, c * 10) > area.keep) continue;
@@ -315,7 +366,7 @@ export function placeTrees(map, center, radius, canopyTiles = null) {
 
   // Keep the nearest trees if there are too many.
   if (trees.length > MAX_TREES) {
-    trees.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy));
+    trees.sort((a, b) => (a[0] - cx) ** 2 + (a[1] - cy) ** 2 - ((b[0] - cx) ** 2 + (b[1] - cy) ** 2));
     trees.length = MAX_TREES;
   }
 
