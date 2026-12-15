@@ -92,6 +92,10 @@ function insideRings(x, y, rings) {
   return inside;
 }
 
+function clamp(value, low, high) {
+  return Math.min(Math.max(value, low), high);
+}
+
 function segmentDistance(x, y, ax, ay, bx, by) {
   const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
   let t = len ? ((x - ax) * dx + (y - ay) * dy) / len : 0;
@@ -128,9 +132,10 @@ function lines(geometry) {
  * @param map maplibregl.Map
  * @param center [x, y] in local metres
  * @param radius metres around the centre to fill
+ * @param {Float32Array[] | null} canopyTiles decoded real canopy crown tiles (x, y, height, radius)
  * @returns Float32Array of 8 floats per tree: x, y, height, width, rotation, seed, flatness, kind
  */
-export function placeTrees(map, center, radius) {
+export function placeTrees(map, center, radius, canopyTiles = null) {
   const [cx, cy] = center;
   const reach = radius + 40;
   const inReach = ([minX, minY, maxX, maxY]) =>
@@ -207,12 +212,17 @@ export function placeTrees(map, center, radius) {
     return false;
   };
   const inRadius = (x, y) => Math.hypot(x - cx, y - cy) <= radius;
-  const add = (x, y, kind) => {
+  const add = (x, y, kind, realHeight = 0, realRadius = 0) => {
     const r1 = hash(Math.round(x * 4), Math.round(y * 4), 11);
     const r2 = hash(Math.round(x * 4), Math.round(y * 4), 23);
     const r3 = hash(Math.round(x * 4), Math.round(y * 4), 37);
     let height, width, flatness;
-    if (kind === "wood") {
+    if (kind === "real") {
+      height = clamp(realHeight, 4, 34);
+      width = clamp(realRadius * 2, height * 0.45, Math.min(height * 1.45, 18));
+      const ratio = width / height;
+      flatness = ratio > 0.9 ? 0.45 + r3 * 0.15 : 0.7 + r3 * 0.25;
+    } else if (kind === "wood") {
       height = 10 + r1 * 9;
       width = height * (0.55 + r2 * 0.25);
       flatness = 0.8 + r3 * 0.25;
@@ -230,13 +240,30 @@ export function placeTrees(map, center, radius) {
       width = height * (0.6 + r2 * 0.4);
       flatness = 0.6 + r3 * 0.3;
     }
-    const item = [x, y, height, width, r2 * Math.PI * 2, r1, flatness, kind === "wood" ? 2 : kind === "street" ? 1 : 0];
+    const kindId = kind === "real" ? 3 : kind === "wood" ? 2 : kind === "street" ? 1 : 0;
+    const item = [x, y, height, width, r2 * Math.PI * 2, r1, flatness, kindId];
     trees.push(item);
     spacing.insert(item, x, y, x, y);
   };
 
-  // Street trees first so they claim the verges.
+  const hasCanopy = Array.isArray(canopyTiles) && canopyTiles.length > 0;
+  if (hasCanopy) {
+    for (const tile of canopyTiles) {
+      for (let i = 0; i < tile.length; i += 4) {
+        const x = tile[i];
+        const y = tile[i + 1];
+        const h = tile[i + 2];
+        const rad = tile[i + 3];
+        if (!inRadius(x, y)) continue;
+        if (crowded(x, y, 4.5) || onRoad(x, y, 0.5) || inBuilding(x, y) || inWater(x, y)) continue;
+        add(x, y, "real", h, rad);
+      }
+    }
+  }
+
+  // Street trees along roads (infill gaps when real canopy is loaded).
   const STEP = 11;
+  const streetGap = hasCanopy ? 9.0 : 6.5;
   for (const road of roads) {
     const offset = road.half + 2.4;
     let carry = 0;
@@ -251,7 +278,7 @@ export function placeTrees(map, center, radius) {
           const x = px - uy * offset * side, y = py + ux * offset * side;
           if (!inRadius(x, y)) continue;
           if (hash(Math.round(x / 3), Math.round(y / 3), 5) > 0.82) continue;
-          if (crowded(x, y, 6.5) || onRoad(x, y, 0.8) || inBuilding(x, y) || inWater(x, y)) continue;
+          if (crowded(x, y, streetGap) || onRoad(x, y, 0.8) || inBuilding(x, y) || inWater(x, y)) continue;
           add(x, y, "street");
         }
       }
@@ -259,25 +286,27 @@ export function placeTrees(map, center, radius) {
     }
   }
 
-  // Area trees
-  for (const area of AREAS) {
-    for (const feature of query(area.sourceLayer)) {
-      if (!area.test(feature.properties)) continue;
-      for (const rings of polygons(feature.geometry)) {
-        const local = rings.map((ring) => ring.map(toLocal));
-        const [minX, minY, maxX, maxY] = bbox(local[0]);
-        if (!inReach([minX, minY, maxX, maxY])) continue;
-        const c = area.cell;
-        const x0 = Math.max(minX, cx - radius), x1 = Math.min(maxX, cx + radius);
-        const y0 = Math.max(minY, cy - radius), y1 = Math.min(maxY, cy + radius);
-        for (let ix = Math.floor(x0 / c); ix <= Math.floor(x1 / c); ix++) {
-          for (let iy = Math.floor(y0 / c); iy <= Math.floor(y1 / c); iy++) {
-            if (hash(ix, iy, c * 10) > area.keep) continue;
-            const x = (ix + 0.15 + hash(ix, iy, 1) * 0.7) * c;
-            const y = (iy + 0.15 + hash(ix, iy, 2) * 0.7) * c;
-            if (!inRadius(x, y) || !insideRings(x, y, local)) continue;
-            if (crowded(x, y, c * 0.55) || onRoad(x, y, 1.5) || inBuilding(x, y) || inWater(x, y)) continue;
-            add(x, y, area.kind);
+  // Area trees fallback when real canopy tiles are unavailable.
+  if (!hasCanopy) {
+    for (const area of AREAS) {
+      for (const feature of query(area.sourceLayer)) {
+        if (!area.test(feature.properties)) continue;
+        for (const rings of polygons(feature.geometry)) {
+          const local = rings.map((ring) => ring.map(toLocal));
+          const [minX, minY, maxX, maxY] = bbox(local[0]);
+          if (!inReach([minX, minY, maxX, maxY])) continue;
+          const c = area.cell;
+          const x0 = Math.max(minX, cx - radius), x1 = Math.min(maxX, cx + radius);
+          const y0 = Math.max(minY, cy - radius), y1 = Math.min(maxY, cy + radius);
+          for (let ix = Math.floor(x0 / c); ix <= Math.floor(x1 / c); ix++) {
+            for (let iy = Math.floor(y0 / c); iy <= Math.floor(y1 / c); iy++) {
+              if (hash(ix, iy, c * 10) > area.keep) continue;
+              const x = (ix + 0.15 + hash(ix, iy, 1) * 0.7) * c;
+              const y = (iy + 0.15 + hash(ix, iy, 2) * 0.7) * c;
+              if (!inRadius(x, y) || !insideRings(x, y, local)) continue;
+              if (crowded(x, y, c * 0.55) || onRoad(x, y, 1.5) || inBuilding(x, y) || inWater(x, y)) continue;
+              add(x, y, area.kind);
+            }
           }
         }
       }

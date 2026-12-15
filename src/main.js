@@ -1,6 +1,7 @@
 import { STYLE_URL, prepareStyle, themedStyle, applyTheme } from "./theme.js";
 import { TreeLayer } from "./trees.js";
 import { placeTrees, toLocal } from "./placement.js";
+import { loadCanopyCrowns } from "./canopy.js";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];
 
@@ -24,6 +25,7 @@ const state = {
   trees: new TreeLayer(),
   placedAt: null,
   dirty: true,
+  updateToken: 0,
 };
 
 const resolvedMode = () => (state.mode === "auto" ? (darkQuery.matches ? "night" : "day") : state.mode);
@@ -54,7 +56,14 @@ async function start() {
   window.map = map;
 
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "bottom-right");
-  map.addControl(new maplibregl.AttributionControl({ compact: true }), "bottom-right");
+  map.addControl(
+    new maplibregl.AttributionControl({
+      compact: true,
+      customAttribution:
+        '<a href="https://registry.opendata.aws/dataforgood-fb-forests/" target="_blank" rel="noopener">Canopy height © Meta &amp; WRI (CC BY 4.0)</a>',
+    }),
+    "bottom-right"
+  );
 
   map.once("style.load", () => {
     // Trees go above the 3D buildings but below every label.
@@ -74,7 +83,7 @@ async function start() {
 }
 
 // Recompute trees around the camera when it has moved far enough or new tiles arrived.
-function updateTrees() {
+async function updateTrees() {
   const map = state.map;
   const zoom = map.getZoom();
   if (zoom < 14) return;
@@ -94,8 +103,11 @@ function updateTrees() {
 
   state.dirty = false;
   state.placedAt = { center, radius };
+  const token = ++state.updateToken;
   const t0 = performance.now();
-  const data = placeTrees(map, center, radius);
+  const result = await loadCanopyCrowns(center, radius);
+  if (token !== state.updateToken) return;
+  const data = placeTrees(map, center, radius, result.available ? result.tiles : null);
   state.trees.setTrees(data);
   console.debug(`placed ${data.length / 8} trees in ${(performance.now() - t0).toFixed(0)} ms`);
 }
