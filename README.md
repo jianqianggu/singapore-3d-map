@@ -1,42 +1,47 @@
-# Singapore 3D Map
+# Singapore 3D Map · Private Bus Charter
 
-A 3D map of Singapore: OpenStreetMap vector tiles in a custom day/night theme, extruded buildings,
-a sky, and low-poly 3D trees placed from real Meta & WRI canopy height data and drawn with WebGL2.
+A mobile-friendly 3D map of Singapore with a private bus charter booking workflow (`A → B`),
+hosted at [offline.sg/maps/](https://offline.sg/maps/).
 
-It uses the same approach as the map on [nextstopsg.app/demo.html](https://nextstopsg.app/demo.html),
-rewritten from scratch with only the map: no bus stops, buses or arrival information.
+Built with OpenStreetMap vector tiles, MapLibre GL JS, real Meta & WRI tree-canopy heights,
+Photon/Nominatim geocoding, and OSRM road routing—zero build step.
 
 ## Run
 
-There's no build step. Serve the folder over HTTP (ES modules don't load from `file://`):
+Serve the folder over HTTP (ES modules don't load from `file://`):
 
 ```sh
 python3 -m http.server 5173
 # open http://localhost:5173
 ```
 
+## Configure WhatsApp, Email & SGD Rates
+
+Edit `src/config.js`:
+
+- `whatsapp`: digits only with country code (e.g. `"6591234567"`)
+- `email`: booking inbox (e.g. `"bookings@offline.sg"`)
+- `fleet`: 13-seater Minibus, 23-seater Midibus, and 45-seater Coach rates (`base`, `perKm`, `perHour`, `extraStop`, `minHours`)
+
+You can also test handoff links dynamically with `?wa=6591234567&email=bookings@offline.sg`.
+
 ## How it works
 
 | Piece | File | Notes |
 | --- | --- | --- |
-| Map engine | `index.html` | [MapLibre GL JS](https://maplibre.org/) 5 from jsDelivr |
-| Tiles + base style | `src/theme.js` | [OpenFreeMap](https://openfreemap.org/) "Liberty" (OpenMapTiles schema), fetched as JSON and restyled |
-| Day / night theme | `src/theme.js` | Paint overrides applied with `setPaintProperty`, plus `setSky` / `setLight` |
-| 3D buildings | `src/theme.js` | Liberty's `building-3d` fill-extrusion, recoloured by height, growing in from z13.5 |
-| Real canopy tiles | `data/canopy/`, `src/canopy.js` | 2 km × 2 km binary crown tiles extracted from Meta & WRI's 1 m Global Canopy Height Map |
-| Canopy builder | `scripts/build_canopy.py` | Downloads only Singapore's byte ranges from the S3 GeoTIFFs and extracts crown positions, heights, and radii |
-| Tree placement | `src/placement.js` | Places real canopy crowns first (kept clear of buildings, roads, and water), infills missed roadside verges, and falls back to procedural area trees if canopy tiles are absent |
-| Tree rendering | `src/trees.js` | A `custom` layer in `3d` mode: instanced trunks + faceted icosphere crowns + blob shadows, sharing the depth buffer with buildings |
+| Map & shell | `index.html`, `style.css`, `src/main.js` | Responsive floating top-left card on desktop, collapsible bottom sheet on mobile (`<= 640px`), top-right Day/Night & Trees pill |
+| Booking UI | `src/booking.js` | 3-step charter flow: (1) Route & Mode (One-way, Two-way, Multi-stop, Hourly), (2) Fleet & SGD Estimate, (3) Confirm & WhatsApp/Email handoff |
+| Geocoding | `src/geocode.js` | Singapore address/postal search via Photon (`photon.komoot.io`) with Nominatim fallback & reverse geocoding for dropped/dragged pins |
+| Routing & map pins | `src/routing.js`, `src/routeLayer.js` | Driving route via OSRM (`router.project-osrm.org`, haversine fallback), glowing route polyline, draggable `A`/`1..4`/`B` pins |
+| Pricing | `src/pricing.js`, `src/config.js` | Itemized SGD charter estimator |
+| Base style & 3D buildings | `src/theme.js` | Restyled OpenFreeMap "Liberty" with day/night palettes, `setSky`/`setLight`, and bus POIs filtered out |
+| Real canopy & WebGL2 trees | `data/canopy/`, `src/canopy.js`, `src/placement.js`, `src/trees.js` | 2 km × 2 km binary crown tiles extracted from Meta & WRI's 1 m Global Canopy Height Map, drawn with instanced WebGL2 |
 
 To regenerate `data/canopy/` from source (requires Python 3 and `numpy`):
 
 ```sh
 python3 scripts/build_canopy.py --out data/canopy
 ```
-
-Bus stop and bus station POIs are filtered out of the base style.
-
-URL options: `?theme=day|night`, and the camera position is stored in the URL hash.
 
 ## Credits
 

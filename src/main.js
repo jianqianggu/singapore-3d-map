@@ -2,27 +2,19 @@ import { STYLE_URL, prepareStyle, themedStyle, applyTheme } from "./theme.js";
 import { TreeLayer } from "./trees.js";
 import { placeTrees, toLocal } from "./placement.js";
 import { loadCanopyCrowns } from "./canopy.js";
+import { RouteLayer } from "./routeLayer.js";
+import { initBooking } from "./booking.js";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];
 
-const PLACES = [
-  { name: "Marina Bay", center: [103.8565, 1.2834], zoom: 16.2, bearing: -30 },
-  { name: "Raffles Place", center: [103.8510, 1.2840], zoom: 16.8, bearing: 40 },
-  { name: "Orchard", center: [103.8330, 1.3040], zoom: 16.5, bearing: -15 },
-  { name: "Botanic Gardens", center: [103.8150, 1.3125], zoom: 16.4, bearing: 20 },
-  { name: "Bishan Park", center: [103.8440, 1.3630], zoom: 16.4, bearing: -40 },
-  { name: "Punggol", center: [103.9050, 1.4045], zoom: 16.3, bearing: 10 },
-  { name: "Jurong East", center: [103.7425, 1.3330], zoom: 16.4, bearing: -20 },
-];
-
 const params = new URLSearchParams(location.search);
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
-const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const state = {
   mode: params.get("theme") ?? localStorage.getItem("theme") ?? "auto",
   style: null,
   trees: new TreeLayer(),
+  routeLayer: new RouteLayer(),
   placedAt: null,
   dirty: true,
   updateToken: 0,
@@ -37,14 +29,13 @@ async function start() {
   const mode = resolvedMode();
   document.documentElement.dataset.theme = mode;
 
-  const start = PLACES[0];
   const map = new maplibregl.Map({
     container: "map",
     style: themedStyle(state.style, mode),
-    center: start.center,
-    zoom: start.zoom,
-    pitch: 58,
-    bearing: start.bearing,
+    center: [103.851, 1.289],
+    zoom: 15.6,
+    pitch: 55,
+    bearing: -20,
     maxPitch: 75,
     minZoom: 10.5,
     maxZoom: 19.5,
@@ -67,12 +58,14 @@ async function start() {
   );
 
   map.once("style.load", () => {
-    // Trees go above the 3D buildings but below every label.
+    // Trees and booking route go above 3D buildings and below every label.
     const firstSymbol = map.getStyle().layers.find((layer) => layer.type === "symbol")?.id;
     map.addLayer(state.trees, firstSymbol);
+    state.routeLayer.attach(map, firstSymbol);
     const current = resolvedMode();
     if (current !== mode) applyTheme(map, state.style, current);
     state.trees.setNight(current === "night");
+    state.routeLayer.setNight(current === "night");
   });
 
   map.on("sourcedata", (event) => {
@@ -81,7 +74,13 @@ async function start() {
   map.on("movestart", () => clearTimeout(state.treeTimer));
   map.on("idle", () => scheduleTrees(120));
 
-  setupUi(map);
+  setupDisplayControls();
+  initBooking({
+    map,
+    routeLayer: state.routeLayer,
+    sheetEl: document.getElementById("booking-sheet"),
+    pickBannerEl: document.getElementById("pick-banner"),
+  });
 }
 
 function scheduleTrees(delay = 120) {
@@ -144,25 +143,14 @@ function setMode(mode) {
   document.documentElement.dataset.theme = resolved;
   if (state.map?.isStyleLoaded()) applyTheme(state.map, state.style, resolved);
   state.trees.setNight(resolved === "night");
-  document.querySelectorAll(".segmented button").forEach((button) => {
+  state.routeLayer.setNight(resolved === "night");
+  document.querySelectorAll(".map-tools .segmented button").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   });
 }
 
-function setupUi(map) {
-  const places = document.getElementById("places");
-  for (const place of PLACES) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = place.name;
-    button.addEventListener("click", () => {
-      stopOrbit();
-      map.flyTo({ center: place.center, zoom: place.zoom, bearing: place.bearing, pitch: 60, duration: reduceMotion ? 0 : 3500, essential: true });
-    });
-    places.append(button);
-  }
-
-  document.querySelectorAll(".segmented button").forEach((button) => {
+function setupDisplayControls() {
+  document.querySelectorAll(".map-tools .segmented button").forEach((button) => {
     button.addEventListener("click", () => setMode(button.dataset.mode));
   });
   darkQuery.addEventListener("change", () => state.mode === "auto" && setMode("auto"));
@@ -178,28 +166,6 @@ function setupUi(map) {
       scheduleTrees(0);
     }
   });
-
-  // Orbit: slowly rotate the camera until the user touches the map.
-  const orbitButton = document.getElementById("orbit");
-  let orbiting = false, last = 0;
-  const frame = (now) => {
-    if (!orbiting) return;
-    if (last) map.setBearing(map.getBearing() + (now - last) * 0.004);
-    last = now;
-    requestAnimationFrame(frame);
-  };
-  const startOrbit = () => {
-    orbiting = true;
-    last = 0;
-    orbitButton.setAttribute("aria-pressed", "true");
-    requestAnimationFrame(frame);
-  };
-  function stopOrbit() {
-    orbiting = false;
-    orbitButton.setAttribute("aria-pressed", "false");
-  }
-  orbitButton.addEventListener("click", () => (orbiting ? stopOrbit() : startOrbit()));
-  for (const event of ["mousedown", "touchstart", "wheel"]) map.on(event, stopOrbit);
 }
 
 start().catch((error) => {
