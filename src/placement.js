@@ -364,10 +364,12 @@ export function placeTrees(map, center, radius, canopyTiles = null, viewBox = nu
     }
   }
 
-  // Keep the nearest trees if there are too many.
+  // Thin uniformly if there are too many trees so dense forests don't clip into a disk.
   if (trees.length > MAX_TREES) {
-    trees.sort((a, b) => (a[0] - cx) ** 2 + (a[1] - cy) ** 2 - ((b[0] - cx) ** 2 + (b[1] - cy) ** 2));
+    const scale = Math.min(Math.sqrt(trees.length / MAX_TREES), 1.35);
+    trees.sort((a, b) => a[5] - b[5]);
     trees.length = MAX_TREES;
+    for (let i = 0; i < trees.length; i++) trees[i][3] *= scale;
   }
 
   const out = new Float32Array(trees.length * 8);

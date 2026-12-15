@@ -94,12 +94,26 @@ async function updateTrees() {
   const map = state.map;
   if (!map || !state.trees.visible || map.isMoving()) return;
   const zoom = map.getZoom();
-  if (zoom < 14.5) return;
+  if (zoom < 15.0) return;
+
+  const bounds = map.getBounds();
+  const sw = toLocal(bounds.getSouthWest().toArray());
+  const ne = toLocal(bounds.getNorthEast().toArray());
+  const viewBox = [
+    Math.min(sw[0], ne[0]) - 150,
+    Math.min(sw[1], ne[1]) - 150,
+    Math.max(sw[0], ne[0]) + 150,
+    Math.max(sw[1], ne[1]) + 150,
+  ];
 
   const rawCenter = toLocal(map.getCenter().toArray());
-  const radius = Math.min(Math.max(1200 * 2 ** (16 - zoom), 550), 1600);
+  const viewHalfDiag = 0.5 * Math.hypot(viewBox[2] - viewBox[0], viewBox[3] - viewBox[1]);
+  const pitchRatio = Math.min(map.getPitch() / 60, 1);
+  const topDownRadius = Math.min(Math.max(viewHalfDiag + 150, 900), 3600);
+  const pitchedRadius = Math.min(Math.max(1300 * 2 ** (16 - zoom), 700), 2000);
+  const radius = topDownRadius + (pitchedRadius - topDownRadius) * pitchRatio;
   const bearingRad = (map.getBearing() * Math.PI) / 180;
-  const shift = radius * 0.35 * Math.min(map.getPitch() / 60, 1);
+  const shift = radius * 0.35 * pitchRatio;
   const center = [
     rawCenter[0] + Math.sin(bearingRad) * shift,
     rawCenter[1] - Math.cos(bearingRad) * shift,
@@ -107,25 +121,19 @@ async function updateTrees() {
   const last = state.placedAt;
   const moved = !last || Math.hypot(center[0] - last.center[0], center[1] - last.center[1]) > last.radius * 0.3;
   const rescaled = last && Math.abs(Math.log2(radius / last.radius)) > 0.5;
-  if (!moved && !rescaled && !state.dirty) return;
+  const tilted = last && Math.abs(pitchRatio - last.pitchRatio) > 0.25;
+  if (!moved && !rescaled && !tilted && !state.dirty) return;
 
   state.dirty = false;
-  state.placedAt = { center, radius };
-  const bounds = map.getBounds();
-  const sw = toLocal(bounds.getSouthWest().toArray());
-  const ne = toLocal(bounds.getNorthEast().toArray());
-  const viewBox = [
-    Math.min(sw[0], ne[0]) - 200,
-    Math.min(sw[1], ne[1]) - 200,
-    Math.max(sw[0], ne[0]) + 200,
-    Math.max(sw[1], ne[1]) + 200,
-  ];
+  state.placedAt = { center, radius, pitchRatio };
+  const fadeStart = pitchRatio > 0.3 ? radius * 0.72 : radius + 500;
+  const fadeEnd = pitchRatio > 0.3 ? radius : radius + 600;
   const token = ++state.updateToken;
   const t0 = performance.now();
   const result = await loadCanopyCrowns(center, radius);
   if (token !== state.updateToken) return;
   const data = placeTrees(map, center, radius, result.available ? result.tiles : null, viewBox);
-  state.trees.setTrees(data);
+  state.trees.setTrees(data, center, fadeStart, fadeEnd);
   console.debug(`placed ${data.length / 8} trees in ${(performance.now() - t0).toFixed(0)} ms`);
 }
 

@@ -16,14 +16,18 @@ layout(location = 2) in vec4 a_inst0;    // x, y (local metres), height, crown w
 layout(location = 3) in vec4 a_inst1;    // rotation, seed, crown flatness, kind
 uniform mat4 u_matrix;
 uniform float u_grow;
+uniform vec2 u_center;
+uniform vec2 u_fade;
 out vec3 v_normal;
 out float v_part;
 out float v_seed;
 out float v_rel;
 
 void main() {
-  float h = a_inst0.z * u_grow;
-  float w = a_inst0.w * u_grow;
+  float edge = 1.0 - smoothstep(u_fade.x, u_fade.y, length(a_inst0.xy - u_center));
+  float g = u_grow * edge;
+  float h = a_inst0.z * g;
+  float w = a_inst0.w * g;
   float rz = w * 0.5 * a_inst1.z;
   float crownZ = max(h - rz, h * 0.42);
   float c = cos(a_inst1.x), s = sin(a_inst1.x);
@@ -32,14 +36,14 @@ void main() {
   vec3 p;
   vec3 n;
   if (a_pos.w < 0.5) {
-    float r = (0.16 + a_inst0.z * 0.013) * u_grow;
+    float r = (0.16 + a_inst0.z * 0.013) * g;
     p = vec3(a_pos.xy * r, a_pos.z * crownZ);
     n = a_normal;
     v_rel = -1.0;
   } else {
     vec3 scale = vec3(w * 0.5, w * 0.5, rz);
     p = a_pos.xyz * scale + vec3(0.0, 0.0, crownZ);
-    n = normalize(a_normal / scale);
+    n = normalize(a_normal / vec3(1.0, 1.0, a_inst1.z));
     v_rel = a_pos.z;
   }
   p.xy = rot * p.xy;
@@ -101,11 +105,15 @@ layout(location = 3) in vec4 a_inst1;
 uniform mat4 u_matrix;
 uniform vec3 u_sun;
 uniform float u_grow;
+uniform vec2 u_center;
+uniform vec2 u_fade;
 out vec2 v_uv;
 
 void main() {
-  float h = a_inst0.z * u_grow;
-  float w = a_inst0.w * u_grow;
+  float edge = 1.0 - smoothstep(u_fade.x, u_fade.y, length(a_inst0.xy - u_center));
+  float g = u_grow * edge;
+  float h = a_inst0.z * g;
+  float w = a_inst0.w * g;
   float rz = w * 0.5 * a_inst1.z;
   float crownZ = max(h - rz, h * 0.42);
   vec2 offset = -u_sun.xy / max(u_sun.z, 0.3) * crownZ * 0.85;
@@ -256,6 +264,8 @@ export class TreeLayer {
     this.count = 0;
     this.night = false;
     this.visible = true;
+    this.fadeCenter = [0, 0];
+    this.fadeRange = [1e6, 1e6 + 1];
     this._m64 = new Float64Array(16);
     this._m32 = new Float32Array(16);
     // Direction towards the sun in local metres (x east, y south, z up): high, from the north-west.
@@ -298,7 +308,9 @@ export class TreeLayer {
     this.bindInstances(gl);
 
     gl.bindVertexArray(null);
-    if (this.pending) this.setTrees(this.pending);
+    if (this.pending) {
+      this.setTrees(this.pending.data, this.pending.center, this.pending.fadeStart, this.pending.fadeEnd);
+    }
   }
 
   bindInstances(gl) {
@@ -313,12 +325,14 @@ export class TreeLayer {
   }
 
   /** @param data Float32Array, FLOATS_PER_TREE per tree (see placement.js) */
-  setTrees(data) {
+  setTrees(data, center = [0, 0], fadeStart = 1e6, fadeEnd = 1e6 + 1) {
     if (!this.gl || this.disabled) {
-      this.pending = data;
+      this.pending = { data, center, fadeStart, fadeEnd };
       return;
     }
     this.pending = null;
+    this.fadeCenter = center;
+    this.fadeRange = [fadeStart, fadeEnd];
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.instances);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
@@ -340,7 +354,7 @@ export class TreeLayer {
   render(gl, args) {
     if (this.disabled || !this.visible || !this.count) return;
     const zoom = this.map.getZoom();
-    const grow = Math.min(Math.max((zoom - 14.5) / 1.0, 0), 1);
+    const grow = Math.min(Math.max((zoom - 15.0) / 0.8, 0), 1);
     if (grow <= 0) return;
 
     const projection = args?.defaultProjectionData?.mainMatrix ?? args?.modelViewProjectionMatrix ?? args;
@@ -351,14 +365,16 @@ export class TreeLayer {
     gl.disable(gl.STENCIL_TEST);
 
     // Soft ground shadows in daytime when zoomed in enough to see them.
-    if (!this.night && zoom >= 15.2) {
+    if (!this.night && zoom >= 15.4) {
       const shadow = this.shadowProgram;
-      const alpha = Math.min((zoom - 15.2) / 0.8, 1) * 0.2;
+      const alpha = Math.min((zoom - 15.4) / 0.6, 1) * 0.2;
       gl.disable(gl.CULL_FACE);
       gl.useProgram(shadow.program);
       gl.uniformMatrix4fv(shadow.uniforms.u_matrix, false, this._m32);
       gl.uniform3fv(shadow.uniforms.u_sun, this.sun);
       gl.uniform1f(shadow.uniforms.u_grow, grow);
+      gl.uniform2fv(shadow.uniforms.u_center, this.fadeCenter);
+      gl.uniform2fv(shadow.uniforms.u_fade, this.fadeRange);
       gl.uniform1f(shadow.uniforms.u_alpha, alpha);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -376,6 +392,8 @@ export class TreeLayer {
     gl.uniformMatrix4fv(tree.uniforms.u_matrix, false, this._m32);
     gl.uniform3fv(tree.uniforms.u_sun, this.sun);
     gl.uniform1f(tree.uniforms.u_grow, grow);
+    gl.uniform2fv(tree.uniforms.u_center, this.fadeCenter);
+    gl.uniform2fv(tree.uniforms.u_fade, this.fadeRange);
     gl.uniform1f(tree.uniforms.u_night, this.night ? 1 : 0);
     gl.disable(gl.BLEND);
     gl.depthMask(true);
