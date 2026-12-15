@@ -1,4 +1,12 @@
 import { CONFIG, resolveContact } from "./config.js";
+import {
+  addDays,
+  formatDisplayDate,
+  parseIsoDate,
+  periodForTime,
+  renderDatePicker,
+  renderTimePicker,
+} from "./datetimePicker.js";
 import { inSingapore, reverseGeocode, searchPlaces } from "./geocode.js";
 import { classifyDepartureTime, estimateFare } from "./pricing.js";
 import { fetchRoute } from "./routing.js";
@@ -50,6 +58,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   const bannerTextEl = pickBannerEl.querySelector("#pick-banner-text");
   const bannerCancelBtn = pickBannerEl.querySelector("#pick-banner-cancel");
 
+  const todayIso = defaultDateStr(0);
+
   const state = {
     step: 1,
     mode: "oneway",
@@ -65,6 +75,9 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     route: null,
     routing: false,
     pickingIndex: null,
+    openPicker: null,
+    calView: null,
+    timePeriod: "morning",
     collapsed: false,
     wasCollapsedBeforePick: false,
     statusMsg: "",
@@ -189,6 +202,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
   function enterPickMode(index) {
     state.pickingIndex = index;
+    state.openPicker = null;
     state.statusMsg = "";
     map.getCanvas().style.cursor = "crosshair";
     bannerTextEl.textContent = `Tap on the map to set ${stopTitle(index)}`;
@@ -267,6 +281,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   function setMode(mode) {
     if (state.mode === mode) return;
     state.mode = mode;
+    state.openPicker = null;
     if (mode !== "multistop" && state.stops.length > 2) {
       state.stops = [state.stops[0], state.stops[state.stops.length - 1]];
       refreshRoute(true);
@@ -323,13 +338,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       fare.pickupTiming.surcharge > 0
         ? `${fare.pickupTiming.shortLabel} +${fare.symbol}${fare.pickupTiming.surcharge}`
         : fare.pickupTiming.shortLabel;
-    lines.push(`Pickup time: ${state.date} ${state.time} (${pickupBand})`);
+    lines.push(`Pickup time: ${formatDisplayDate(state.date)} ${state.time} (${pickupBand})`);
     if (state.mode === "twoway" && fare.returnTiming) {
       const returnBand =
         fare.returnTiming.surcharge > 0
           ? `${fare.returnTiming.shortLabel} +${fare.symbol}${fare.returnTiming.surcharge}`
           : fare.returnTiming.shortLabel;
-      lines.push(`Return time: ${state.returnDate} ${state.returnTime} (${returnBand})`);
+      lines.push(`Return time: ${formatDisplayDate(state.returnDate)} ${state.returnTime} (${returnBand})`);
     } else if (state.mode === "disposal") {
       lines.push(`Charter duration: ${state.hours} hours`);
     }
@@ -363,6 +378,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         const num = Number(btn.dataset.step);
         if (num === state.step || (num > 1 && !canProceedToEstimate())) return;
         exitPickMode(false);
+        state.openPicker = null;
         state.step = num;
         if (num === 3) state.copied = false;
         render();
@@ -453,20 +469,75 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       })
       .join("");
 
+    const sym = CONFIG.currencySymbol;
+    const pickupTiming = classifyDepartureTime(state.time);
+    const returnTiming = classifyDepartureTime(state.returnTime);
+    const timeTriggerTag = (t) =>
+      t.surcharge > 0
+        ? `<span class="picker-band picker-band--${t.band}">${t.band === "midnight" ? "Late" : "Peak"} +${sym}${t.surcharge}</span>`
+        : `<span class="picker-band picker-band--offpeak">Off-peak</span>`;
+
+    const calIcon = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 2v4M16 2v4M3 9.5h18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+
+    const pickupDateView = state.calView ?? parseIsoDate(state.date);
+    const pickupPopover =
+      state.openPicker === "pickup-date"
+        ? renderDatePicker({
+            value: state.date,
+            minDate: todayIso,
+            viewYear: pickupDateView.year,
+            viewMonth: pickupDateView.month,
+            todayIso,
+            target: "pickup-date",
+          })
+        : state.openPicker === "pickup-time"
+          ? renderTimePicker({
+              value: state.time,
+              period: state.timePeriod,
+              target: "pickup-time",
+            })
+          : "";
+
+    const returnDateView = state.calView ?? parseIsoDate(state.returnDate);
+    const returnPopover =
+      state.openPicker === "return-date"
+        ? renderDatePicker({
+            value: state.returnDate,
+            minDate: state.date,
+            viewYear: returnDateView.year,
+            viewMonth: returnDateView.month,
+            todayIso,
+            target: "return-date",
+          })
+        : state.openPicker === "return-time"
+          ? renderTimePicker({
+              value: state.returnTime,
+              period: state.timePeriod,
+              target: "return-time",
+            })
+          : "";
+
     const extraCount = state.stops.filter((s) => s.role === "stop").length;
     const scheduleExtra =
       state.mode === "twoway"
         ? `
           <div class="field-grid">
-            <label class="field">
+            <div class="field">
               <span>Return date</span>
-              <input type="date" id="return-date" value="${esc(state.returnDate)}" min="${esc(state.date)}">
-            </label>
-            <label class="field">
+              <button type="button" class="picker-trigger" data-open-picker="return-date" aria-expanded="${state.openPicker === "return-date"}">
+                <span class="picker-value">${esc(formatDisplayDate(state.returnDate))}</span>
+                <span class="picker-icon">${calIcon}</span>
+              </button>
+            </div>
+            <div class="field">
               <span>Return time</span>
-              <input type="time" id="return-time" value="${esc(state.returnTime)}">
-            </label>
+              <button type="button" class="picker-trigger" data-open-picker="return-time" aria-expanded="${state.openPicker === "return-time"}">
+                <span class="picker-value">${esc(state.returnTime)}</span>
+                ${timeTriggerTag(returnTiming)}
+              </button>
+            </div>
           </div>
+          ${returnPopover}
         `
         : state.mode === "disposal"
           ? `
@@ -509,15 +580,22 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       </div>
 
       <div class="field-grid">
-        <label class="field">
+        <div class="field">
           <span>Pickup date</span>
-          <input type="date" id="pickup-date" value="${esc(state.date)}" min="${esc(defaultDateStr(0))}">
-        </label>
-        <label class="field">
+          <button type="button" class="picker-trigger" data-open-picker="pickup-date" aria-expanded="${state.openPicker === "pickup-date"}">
+            <span class="picker-value">${esc(formatDisplayDate(state.date))}</span>
+            <span class="picker-icon">${calIcon}</span>
+          </button>
+        </div>
+        <div class="field">
           <span>Pickup time</span>
-          <input type="time" id="pickup-time" value="${esc(state.time)}">
-        </label>
+          <button type="button" class="picker-trigger" data-open-picker="pickup-time" aria-expanded="${state.openPicker === "pickup-time"}">
+            <span class="picker-value">${esc(state.time)}</span>
+            ${timeTriggerTag(pickupTiming)}
+          </button>
+        </div>
       </div>
+      ${pickupPopover}
 
       ${scheduleExtra}
 
@@ -630,31 +708,78 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       });
     });
 
-    bodyEl.querySelector("#pickup-date")?.addEventListener("change", (e) => {
-      state.date = e.target.value;
-      if (state.returnDate < state.date) state.returnDate = state.date;
+    bodyEl.querySelectorAll("[data-open-picker]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.openPicker;
+        if (state.openPicker === target) {
+          state.openPicker = null;
+        } else {
+          state.openPicker = target;
+          if (target === "pickup-date") state.calView = parseIsoDate(state.date);
+          else if (target === "return-date") state.calView = parseIsoDate(state.returnDate);
+          else if (target === "pickup-time") state.timePeriod = periodForTime(state.time);
+          else if (target === "return-time") state.timePeriod = periodForTime(state.returnTime);
+        }
+        render();
+        if (state.openPicker) {
+          bodyEl.querySelector(".picker-panel")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+      });
     });
-    const syncTimingNotice = () => {
-      const box = bodyEl.querySelector("#timing-notice");
-      if (box) box.outerHTML = buildTimingNoticeMarkup();
-    };
-    bodyEl.querySelector("#pickup-time")?.addEventListener("input", (e) => {
-      state.time = e.target.value;
-      syncTimingNotice();
+
+    bodyEl.querySelectorAll("[data-cal-month]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [y, m] = btn.dataset.calMonth.split("-").map(Number);
+        state.calView = { year: y, month: m };
+        render();
+      });
     });
-    bodyEl.querySelector("#pickup-time")?.addEventListener("change", (e) => {
-      state.time = e.target.value;
-      render();
+
+    bodyEl.querySelectorAll("[data-cal-nav]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const minDate = state.openPicker === "return-date" ? state.date : todayIso;
+        const minP = parseIsoDate(minDate);
+        const todayP = parseIsoDate(todayIso);
+        const minYM = minP.year * 12 + (minP.month - 1);
+        const maxYM = todayP.year * 12 + (todayP.month - 1) + 12;
+        const cur = state.calView ?? minP;
+        const nextYM = Math.min(Math.max(cur.year * 12 + (cur.month - 1) + Number(btn.dataset.calNav), minYM), maxYM);
+        state.calView = { year: Math.floor(nextYM / 12), month: (nextYM % 12) + 1 };
+        render();
+      });
     });
-    bodyEl.querySelector("#return-date")?.addEventListener("change", (e) => (state.returnDate = e.target.value));
-    bodyEl.querySelector("#return-time")?.addEventListener("input", (e) => {
-      state.returnTime = e.target.value;
-      syncTimingNotice();
+
+    bodyEl.querySelectorAll("[data-pick-date]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const iso = btn.dataset.pickDate;
+        if (state.openPicker === "return-date") {
+          state.returnDate = iso;
+        } else {
+          state.date = iso;
+          if (state.returnDate < state.date) state.returnDate = state.date;
+        }
+        state.openPicker = null;
+        render();
+      });
     });
-    bodyEl.querySelector("#return-time")?.addEventListener("change", (e) => {
-      state.returnTime = e.target.value;
-      render();
+
+    bodyEl.querySelectorAll("[data-time-period]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.timePeriod = btn.dataset.timePeriod;
+        render();
+      });
     });
+
+    bodyEl.querySelectorAll("[data-pick-time]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const t = btn.dataset.pickTime;
+        if (state.openPicker === "return-time") state.returnTime = t;
+        else state.time = t;
+        state.openPicker = null;
+        render();
+      });
+    });
+
     bodyEl.querySelector("#disposal-hours")?.addEventListener("change", (e) => {
       state.hours = Number(e.target.value);
       render();
@@ -662,6 +787,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
     bodyEl.querySelector("#to-step-2")?.addEventListener("click", () => {
       if (!canProceedToEstimate()) return;
+      state.openPicker = null;
       state.step = 2;
       render();
     });
@@ -826,12 +952,12 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         <div class="confirm-head">
           <div>
             <strong>${esc(fare.vehicle.name)}</strong>
-            <span>${esc(MODE_NAMES[state.mode])} · ${esc(state.date)} ${esc(state.time)} (${esc(depTag)})</span>
+            <span>${esc(MODE_NAMES[state.mode])} · ${esc(formatDisplayDate(state.date))} ${esc(state.time)} (${esc(depTag)})</span>
           </div>
           <div class="confirm-price">${fare.symbol}${fare.total}</div>
         </div>
         <ul class="confirm-stops">${stopsSummary}</ul>
-        ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(state.returnDate)} ${esc(state.returnTime)} (${esc(retTag)})</p>` : ""}
+        ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(formatDisplayDate(state.returnDate))} ${esc(state.returnTime)} (${esc(retTag)})</p>` : ""}
         ${state.mode === "disposal" ? `<p class="confirm-meta">Duration: ${state.hours} hours</p>` : ""}
         ${state.route ? `<p class="confirm-meta">Route: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
         <p class="confirm-meta">Passengers: ${state.passengers}${state.notes.trim() ? ` · ${esc(state.notes.trim())}` : ""}</p>

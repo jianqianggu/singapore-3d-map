@@ -58,7 +58,8 @@ export const CONFIG = {
 | `index.html` | App shell, top-right display controls, tap-map banner, and booking sheet container |
 | `style.css` | Light/night CSS custom properties, desktop floating card, mobile bottom sheet (`<= 640 px`), and pin styles |
 | `src/main.js` | MapLibre initialization, theme switching, debounced canopy/tree updates, and booking setup |
-| `src/booking.js` | 3-step booking UI state machine, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
+| `src/booking.js` | 3-step clickable booking UI state machine, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
+| `src/datetimePicker.js` | Custom quick-jump multi-month calendar (`Tomorrow`, `+1 wk`, `+1 mo`, `+2 mo`, 4 month tabs) and 15-minute departure time picker with inline surcharge tags |
 | `src/config.js` | Operator WhatsApp/email settings, fleet definitions, SGD rates, and `resolveContact()` |
 | `src/geocode.js` | Singapore-bounded search via Photon (`photon.komoot.io`) with Nominatim fallback & reverse geocoding |
 | `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`) with `1.3×` haversine fallback |
