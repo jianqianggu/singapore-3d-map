@@ -7,12 +7,16 @@ Built from scratch with zero build step using MapLibre GL JS, OpenStreetMap vect
 ## Features
 
 - **Google-Maps-style responsive shell:**
-  - **Desktop:** collapsible floating top-left booking card (`372 px` wide) over a full-screen 3D Singapore map, with compact `Auto / Day / Night` and `Trees` controls in the top-right pill.
+  - **Desktop:** collapsible floating top-left booking card (`372 px` wide) over a full-screen Singapore map, with compact `Auto / Day / Night`, `Tilt`, and `Trees` controls in the top-right pill.
   - **Mobile (`<= 640 px`):** full-width collapsible bottom sheet (`max-height: 74dvh`, `overscroll-behavior: contain`, `44 px+` touch targets, `16 px` inputs to prevent iOS Safari zoom) that auto-collapses when tapping the map to set a pin and dynamically pads `fitBounds` above the sheet.
+- **Island-wide start & north-up tilt camera:**
+  - Opens zoomed out across all of Singapore (`bearing = 0`, `pitch = 0`) when no URL `#hash` is present.
+  - Strictly locks perspective to **north-up only** (rotation disabled across mouse, touch, keyboard, and route framing) while letting users freely control **tilt** (`0°–75°`) via the top-right `Tilt` slider & presets, vertical right-click / `Ctrl+drag`, two-finger touch pitch, or `Shift + ↑/↓`.
 - **3-step private charter booking workflow:**
-  1. **Route & Mode:** `One-way`, `Two-way` (return), `Multi-stop` (up to 4 intermediate stops), and `Hourly` disposal (drop-off optional). Set points via Singapore address/postal-code search, tap-on-map pin picking, draggable `A` / `1..4` / `B` pins with reverse geocoding, `Use my location`, and `Swap A & B`.
-  2. **Bus & Price Estimate:** live road distance & driving ETA, 3-tier fleet selection (`13-Seater Minibus`, `23-Seater Midibus`, `45-Seater Coach`), itemized SGD breakdown, passenger count check, and trip notes.
-  3. **Confirm & Handoff:** formatted booking summary with **Confirm via WhatsApp** (`wa.me`), **Confirm via Email** (`mailto:`), and **Copy Booking Summary** fallback.
+  1. **Route & Mode:** `One-way`, `Two-way` (return), `Multi-stop` (up to 4 intermediate stops), and `Hourly` disposal (drop-off optional). Set points via Singapore address/postal-code search, tap-on-map pin picking, draggable `A` / `1..4` / `B` pins with reverse geocoding, `Use my location`, and `Swap A & B`, with a live `13-Seater Minibus` price estimate updating in real time.
+  2. **100 m Pickup Zone Optimization:** draws a `100 m` circle around Pickup (`A`) and queries road-snapped candidates inside that circle in a single OSRM Table call to find a shorter/cheaper pickup point (e.g., avoiding one-way loops or divided-road U-turns). When a short walk saves distance/fare, the route starts from the closer pickup spot with a dotted walk connector and clear callout (plus an optional `Keep exact pin` toggle).
+  3. **Bus & Price Estimate:** continuous route line rendered cleanly above all bridges, 3D buildings, and trees, live road distance & driving ETA, 3-tier fleet selection (`13-Seater Minibus`, `23-Seater Midibus`, `45-Seater Coach`), itemized SGD breakdown, passenger count check, and trip notes.
+  4. **Confirm & Handoff:** formatted booking summary (including any closer pickup spot) with **Confirm via WhatsApp** (`wa.me`), **Confirm via Email** (`mailto:`), and **Copy Booking Summary** fallback.
 - **Real 3D Singapore environment:** height-graded opaque 3D buildings, day/night sky and lighting themes, bus-stop POIs stripped from the base style, and **481,457** real satellite-derived tree crowns rendered with WebGL2 instancing.
 
 ## Configuration (`src/config.js`)
@@ -55,15 +59,15 @@ export const CONFIG = {
 
 | File | Purpose |
 | --- | --- |
-| `index.html` | App shell, top-right display controls, tap-map banner, and booking sheet container |
-| `style.css` | Light/night CSS custom properties, desktop floating card, mobile bottom sheet (`<= 640 px`), and pin styles |
-| `src/main.js` | MapLibre initialization, theme switching, debounced canopy/tree updates, and booking setup |
-| `src/booking.js` | 3-step clickable booking UI state machine, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
+| `index.html` | App shell, top-right display & tilt controls, tap-map banner, and booking sheet container |
+| `style.css` | Light/night CSS custom properties, desktop floating card, mobile bottom sheet (`<= 640 px`), tilt popover, pickup-zone callout, and pin styles |
+| `src/main.js` | MapLibre island overview init, north-up bearing lock with user tilt controls, post-3D label anchor, theme switching, debounced canopy/tree updates, and booking setup |
+| `src/booking.js` | 3-step clickable booking UI state machine, live Step 1 small-bus estimate, 100 m pickup-optimization workflow, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
 | `src/datetimePicker.js` | Custom quick-jump multi-month calendar (`Tomorrow`, `+1 wk`, `+1 mo`, `+2 mo`, 4 month tabs) and 15-minute departure time picker with inline surcharge tags |
 | `src/config.js` | Operator WhatsApp/email settings, fleet definitions, SGD rates, and `resolveContact()` |
 | `src/geocode.js` | Singapore-bounded search via Photon (`photon.komoot.io`) with Nominatim fallback & reverse geocoding |
-| `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`) with `1.3×` haversine fallback |
-| `src/routeLayer.js` | GeoJSON casing/line layers styled for day/night, draggable `A`/`1..4`/`B` DOM markers, and responsive `fitBounds` |
+| `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`), 100 m pickup-zone Table API optimizer (`findCheapestPickup`), geodesic `circlePolygon`, and `1.3×` haversine fallback |
+| `src/routeLayer.js` | Continuous GeoJSON casing/line layers above bridges & 3D layers, 100 m pickup circle, dotted walk connector, draggable `A`/`1..4`/`B` DOM markers, and north-up `fitBounds` |
 | `src/pricing.js` | Pure itemized SGD fare estimator (`estimateFare`) |
 | `src/theme.js` | Fetches OpenFreeMap Liberty style once, strips bus POIs and sprite patterns, extrudes solid 3D buildings, applies day/night overrides |
 | `src/canopy.js` | Lazily fetches and caches `2 km × 2 km` binary canopy tiles (`data/canopy/*.bin`) |

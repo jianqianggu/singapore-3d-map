@@ -112,3 +112,29 @@ export async function reverseGeocode([lng, lat], signal) {
     return fallback;
   }
 }
+
+/**
+ * Reverse geocode a roadside bus pickup point at street level (avoiding indoor/underground shop POIs).
+ * @param {[number, number]} lngLat
+ * @param {string} [preferredRoad]
+ * @param {AbortSignal} [signal]
+ */
+export async function reverseGeocodeRoad([lng, lat], preferredRoad = "", signal) {
+  const fallback = preferredRoad || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=17`;
+    const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    const a = data.address ?? {};
+    const road = preferredRoad || a.road || a.pedestrian || a.suburb || a.neighbourhood;
+    const area = [a.suburb || a.neighbourhood || a.city_district, a.postcode]
+      .filter((part) => part && part !== road)
+      .join(", ");
+    if (road && area) return `${road}, ${area}`;
+    return road || area || fallback;
+  } catch (err) {
+    if (err?.name === "AbortError") throw err;
+    return fallback;
+  }
+}

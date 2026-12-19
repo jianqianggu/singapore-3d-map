@@ -23,7 +23,22 @@
     <button type="button" data-mode="day">Day</button>
     <button type="button" data-mode="night">Night</button>
   </div>
+  <button type="button" id="tilt-toggle" class="chip" aria-expanded="false" aria-controls="tilt-popover">Tilt 0°</button>
   <button type="button" id="trees" class="chip" aria-pressed="true">Trees</button>
+</div>
+
+<div id="tilt-popover" class="tilt-popover" role="dialog" aria-label="Map tilt control" hidden>
+  <div class="tilt-head">
+    <span>Map tilt (North-up locked)</span>
+    <strong id="tilt-readout">0°</strong>
+  </div>
+  <input type="range" id="tilt-slider" min="0" max="75" step="1" value="0" aria-label="Map tilt angle">
+  <div class="tilt-presets">
+    <button type="button" data-tilt="0">Flat 0°</button>
+    <button type="button" data-tilt="45">3D 45°</button>
+    <button type="button" data-tilt="65">Low 65°</button>
+  </div>
+  <p class="tilt-hint">Drag up/down with right-click, Ctrl+drag, or two fingers.</p>
 </div>
 
 <aside id="booking-sheet" class="sheet" aria-label="Book a charter bus">

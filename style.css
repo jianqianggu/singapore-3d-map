@@ -107,6 +107,73 @@ button {
   color: var(--accent-fg);
 }
 
+/* Map tilt popover */
+.tilt-popover {
+  position: fixed;
+  top: calc(max(16px, env(safe-area-inset-top)) + 44px);
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 24;
+  width: 228px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+  display: grid;
+  gap: 8px;
+}
+
+.tilt-popover[hidden] { display: none; }
+
+.tilt-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.tilt-head strong {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+#tilt-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.tilt-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.tilt-presets button {
+  padding: 5px 4px;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tilt-presets button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+.tilt-hint {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
 /* Tap-map picking banner */
 .pick-banner {
   position: fixed;
@@ -417,6 +484,92 @@ button {
   background: var(--chip);
   font-size: 12px;
   color: var(--fg);
+}
+
+.live-estimate {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--input-bg);
+}
+
+.live-estimate-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.live-estimate-main strong {
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.live-estimate-main span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.live-estimate-price {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* 100 m pickup-optimization callout */
+.pickup-opt {
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(15, 118, 110, 0.28);
+  background: rgba(15, 118, 110, 0.09);
+  display: grid;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.38;
+}
+
+:root[data-theme="night"] .pickup-opt {
+  border-color: rgba(94, 234, 212, 0.28);
+  background: rgba(94, 234, 212, 0.10);
+}
+
+.pickup-opt--muted {
+  border-color: var(--line);
+  background: var(--chip);
+}
+
+.pickup-opt--compact {
+  padding: 7px 9px;
+}
+
+.pickup-opt-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.pickup-opt-head strong {
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.pickup-opt-body {
+  color: var(--fg);
+}
+
+.pickup-opt-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.pickup-opt .text-btn {
+  padding: 2px 6px;
+  font-size: 11px;
 }
 
 .timing-notice {
@@ -892,6 +1045,13 @@ button {
 .route-pin--pickup { background: #1b7a4a; }
 .route-pin--stop { background: #d97706; }
 .route-pin--dropoff { background: #2563eb; }
+.route-pin--pickup-opt {
+  width: 24px;
+  height: 24px;
+  border-width: 2px;
+  background: #0f766e;
+  cursor: default;
+}
 
 /* MapLibre controls theming */
 :root[data-theme="night"] .maplibregl-ctrl-group { background: #1c232c; }
@@ -907,6 +1067,11 @@ button {
     right: max(10px, env(safe-area-inset-right));
     padding: 4px;
     gap: 4px;
+  }
+
+  .tilt-popover {
+    top: calc(max(10px, env(safe-area-inset-top)) + 42px);
+    right: max(10px, env(safe-area-inset-right));
   }
 
   .segmented button,
