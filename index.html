@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Singapore 3D Map · Bus Charter</title>
+<link rel="icon" href="./bus.svg" type="image/svg+xml">
 <meta name="theme-color" content="#f2f0eb" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#11161d" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
@@ -18,6 +19,12 @@
 </div>
 
 <div class="map-tools" aria-label="Map display controls">
+  <button type="button" id="recenter" class="camera-btn" title="Recenter map" aria-label="Recenter map">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+  </button>
+  <button type="button" id="orbit-toggle" class="camera-btn" aria-pressed="false" aria-label="Play route orbit" title="Play route orbit" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7C3 8 1 10 1 12s2 4 5 5M18 7c3 1 5 3 5 5s-2 4-5 5M3 6l3 1-1 3M21 18l-3-1 1-3"/><path class="play" d="M10 8.5v7l5-3.5z" fill="currentColor"/><path class="pause" d="M10 9v6m4-6v6" stroke-width="2.6"/></svg>
+  </button>
   <div class="segmented" role="group" aria-label="Theme">
     <button type="button" data-mode="auto">Auto</button>
     <button type="button" data-mode="day">Day</button>
@@ -29,7 +36,7 @@
 
 <div id="tilt-popover" class="tilt-popover" role="dialog" aria-label="Map tilt control" hidden>
   <div class="tilt-head">
-    <span>Map tilt (North-up locked)</span>
+    <span>Map tilt</span>
     <strong id="tilt-readout">0°</strong>
   </div>
   <input type="range" id="tilt-slider" min="0" max="75" step="1" value="0" aria-label="Map tilt angle">
@@ -46,11 +53,12 @@
     <span></span>
   </button>
   <header class="sheet-head">
+    <img src="./bus.svg" width="42" height="42" alt="">
     <div>
       <h1>Book a Bus</h1>
       <p>Private charter across Singapore</p>
     </div>
-    <button type="button" id="sheet-collapse" class="collapse-btn" aria-expanded="true" aria-label="Collapse booking panel">▾</button>
+    <button type="button" id="sheet-collapse" class="collapse-btn" aria-expanded="true" aria-label="Collapse booking panel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
   </header>
   <div id="sheet-steps" class="sheet-steps" aria-label="Booking progress"></div>
   <div id="sheet-body" class="sheet-body"></div>

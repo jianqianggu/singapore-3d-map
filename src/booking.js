@@ -1,3 +1,4 @@
+import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js";
 import { CONFIG, resolveContact } from "./config.js";
 import {
   addDays,
@@ -33,12 +34,26 @@ function esc(value) {
     .replace(/"/g, "&quot;");
 }
 
+// Draw each fleet size at a common scale and vary the passenger windows.
+function vehicleIcon(seats) {
+  const windows = seats === 13 ? 3 : seats === 23 ? 4 : 5;
+  const width = 26 + windows * 8;
+  const height = 16 + windows;
+  return `<svg class="vehicle" width="70" height="38" viewBox="0 0 72 38" fill="none" aria-hidden="true">
+    <g transform="translate(${(72-width)/2} 0)">
+      <ellipse cx="${width/2}" cy="33" rx="${width/2}" ry="2" fill="currentColor" opacity=".1"/>
+      <path d="M0 29V${33-height}q0-5 5-5h${width-20}q5 0 7 4l6 10q2 1 2 4v${height-18}H0Z" fill="currentColor" opacity=".16"/>
+      <path d="M0 29V${33-height}q0-5 5-5h${width-20}q5 0 7 4l6 10q2 1 2 4v${height-18}H0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M1 24h${width-3}" stroke="currentColor" stroke-width="1.5"/>
+      ${Array.from({length: windows}, (_,i) => `<rect x="${4+8*i}" y="${31-height}" width="6.5" height="${height-11}" rx="1.4" fill="currentColor"/>`).join("")}
+      <path d="M${width-19} ${31-height}h5q2 0 3 2l${(height-13)*0.58} ${height-13}h${-8-(height-13)*0.58}Z" fill="currentColor"/>
+      ${[10,width-10].map(x=>`<circle cx="${x}" cy="29" r="4" fill="var(--card-solid)" stroke="currentColor" stroke-width="2"/><circle cx="${x}" cy="29" r="1.5" fill="currentColor"/>`).join("")}
+    </g>
+  </svg>`;
+}
+
 function defaultDateStr(offsetDays = 1) {
-  const d = new Date(Date.now() + offsetDays * 86_400_000);
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+  return addDays(singaporeNow().slice(0, 10), offsetDays);
 }
 
 function makeStop(role) {
@@ -58,9 +73,9 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   const bannerTextEl = pickBannerEl.querySelector("#pick-banner-text");
   const bannerCancelBtn = pickBannerEl.querySelector("#pick-banner-cancel");
 
-  const todayIso = defaultDateStr(0);
+  let todayIso = defaultDateStr(0);
 
-  const state = {
+  const initialState = () => ({
     step: 1,
     mode: "oneway",
     stops: [makeStop("pickup"), makeStop("dropoff")],
@@ -85,18 +100,24 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     wasCollapsedBeforePick: false,
     statusMsg: "",
     copied: false,
-  };
+  });
+  const state = initialState();
 
   let routeAbort = null;
   let routeToken = 0;
   let searchAbort = null;
   let searchTimer = 0;
   let activeSearchIndex = null;
+  let locating = 0;
+  let lastStep = 0;
+  let timingOpen = false;
+  let manualCopy = false;
 
-  const isMobile = () => window.innerWidth <= 640;
+  const isMobile = () => matchMedia("(max-width: 640px), (max-width: 780px) and (orientation: portrait)").matches;
 
   function setCollapsed(next) {
     state.collapsed = next;
+    collapseBtn?.setAttribute("aria-label", next ? "Expand booking panel" : "Collapse booking panel");
     sheetEl.classList.toggle("is-collapsed", next);
     collapseBtn?.setAttribute("aria-expanded", String(!next));
     grabberBtn?.setAttribute("aria-expanded", String(!next));
@@ -123,14 +144,31 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     return `Stop ${stopBadge(index)}`;
   }
 
-  function getFitPadding() {
-    if (isMobile()) {
-      const bottom = state.collapsed ? 96 : Math.min(Math.round(window.innerHeight * 0.56), 430);
-      return { top: 68, bottom, left: 32, right: 32 };
+  // The sheet height is also the mobile attribution control's lower bound.
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--sheet-height", sheetEl.offsetHeight + "px");
+  }).observe(sheetEl);
+  let grabStart = null;
+  grabberBtn.addEventListener("pointerdown", e => {
+    grabStart = e.clientY;
+    grabberBtn.setPointerCapture(e.pointerId);
+  });
+  grabberBtn.addEventListener("pointerup", e => {
+    if (grabStart === null || Math.abs(e.clientY - grabStart) < 20) return;
+    setCollapsed(e.clientY > grabStart);
+    grabberBtn.addEventListener("click", e => e.stopImmediatePropagation(), {capture:true, once:true});
+    grabStart = null;
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    if (state.pickingIndex !== null) exitPickMode();
+    if (state.openPicker) {
+      const target = state.openPicker;
+      state.openPicker = null;
+      render();
+      bodyEl.querySelector(`[data-open-picker="${target}"]`)?.focus();
     }
-    const left = state.collapsed ? 48 : 408;
-    return { top: 64, bottom: 48, left, right: 56 };
-  }
+  });
 
   function validWaypoints() {
     return state.stops.filter((s) => Array.isArray(s.lngLat)).map((s) => s.lngLat);
@@ -141,11 +179,30 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function canProceedToEstimate() {
-    const pickup = state.stops[0];
-    const dropoff = state.stops[state.stops.length - 1];
-    if (!pickup.lngLat) return false;
-    if (state.mode === "disposal") return true;
-    return Boolean(dropoff.lngLat);
+    if (state.routing || !stopsReady(state.stops, state.mode) || scheduleError(state)) return false;
+    return Boolean(state.route) || (state.mode === "disposal" && validWaypoints().length === 1);
+  }
+
+  function canConfirm() {
+    const bus = CONFIG.fleet.find(b => b.id === state.vehicleId);
+    return canProceedToEstimate() && !passengerError(state.passengers, bus.seats);
+  }
+
+  function cancelSearch() {
+    clearTimeout(searchTimer);
+    searchAbort?.abort();
+    activeSearchIndex = null;
+  }
+
+  function invalidateRoute() {
+    ++routeToken;
+    routeAbort?.abort();
+    state.routing = false;
+    state.copied = false;
+    state.route = null;
+    state.pickupOptimization = null;
+    state.pickupZoneChecked = false;
+    routeLayer.setRoute(null);
   }
 
   function computePickupSavings(vehicleId) {
@@ -177,27 +234,22 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   async function refreshRoute(shouldFit = true) {
+    cancelSearch();
+    invalidateRoute();
     routeLayer.setMarkers(state.stops, handleMarkerDrag);
 
     const pickupLngLat = state.stops[0]?.lngLat ?? null;
     const waypoints = validWaypoints();
-    if (waypoints.length < 2) {
-      routeAbort?.abort();
-      state.route = null;
-      state.routing = false;
-      state.pickupOptimization = null;
-      state.pickupZoneChecked = false;
-      routeLayer.setRoute(null);
+    if (waypoints.length < 2 || !stopsReady(state.stops, state.mode)) {
       routeLayer.setPickupZone(pickupLngLat, { radiusMeters: 100 });
-      if (shouldFit && waypoints.length === 1) routeLayer.fitRoute(waypoints, getFitPadding());
       render();
+      if (shouldFit && waypoints.length === 1) routeLayer.fitRoute(waypoints);
       return;
     }
 
-    routeAbort?.abort();
     routeAbort = new AbortController();
     const signal = routeAbort.signal;
-    const token = ++routeToken;
+    const token = routeToken;
     state.routing = true;
     state.pickupZoneChecked = false;
     routeLayer.setPickupZone(pickupLngLat, { radiusMeters: 100 });
@@ -232,13 +284,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         walkMeters: activeOpt?.walkMeters,
       });
       routeLayer.setRoute(route?.geometry ?? null);
-      if (shouldFit && route?.geometry?.coordinates?.length) {
-        const fitCoords = pickupLngLat
-          ? [pickupLngLat, ...route.geometry.coordinates]
-          : route.geometry.coordinates;
-        routeLayer.fitRoute(fitCoords, getFitPadding());
-      }
       render();
+      if (shouldFit && route?.geometry?.coordinates?.length) {
+        routeLayer.fitRoute([...waypoints, ...route.geometry.coordinates]);
+      }
 
       if (state.pickupOptimization) {
         const target = state.pickupOptimization.optimizedLngLat;
@@ -262,13 +311,15 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         }
       }
     } catch (err) {
-      if (err?.name === "AbortError") return;
+      if (token !== routeToken || err?.name === "AbortError") return;
       state.routing = false;
+      state.statusMsg = "Route unavailable. Adjust a pin to retry.";
       render();
     }
   }
 
   async function handleMarkerDrag(index, lngLat) {
+    ++locating;
     if (!inSingapore(lngLat)) {
       state.statusMsg = "Please keep pins inside Singapore.";
       routeLayer.setMarkers(state.stops, handleMarkerDrag);
@@ -276,6 +327,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       return;
     }
     state.statusMsg = "";
+    if (state.step > 1) state.step = 1;
     if (index === 0) resetPickupOptimization();
     state.stops[index].lngLat = lngLat;
     state.stops[index].label = `${lngLat[1].toFixed(5)}, ${lngLat[0].toFixed(5)}`;
@@ -288,6 +340,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function enterPickMode(index) {
+    ++locating;
+    cancelSearch();
     state.pickingIndex = index;
     state.openPicker = null;
     state.statusMsg = "";
@@ -298,6 +352,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.wasCollapsedBeforePick = state.collapsed;
       setCollapsed(true);
     }
+    routeLayer.beginPick();
     render();
   }
 
@@ -340,10 +395,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       render();
       return;
     }
+    const locationRequest = ++locating;
+    const pickup = state.stops[0];
     state.statusMsg = "Finding your location…";
     render();
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        if (locationRequest !== locating || state.stops[0] !== pickup) return;
         const lngLat = [pos.coords.longitude, pos.coords.latitude];
         if (!inSingapore(lngLat)) {
           state.statusMsg = "Your location appears outside Singapore. Search or drop a pin instead.";
@@ -356,10 +414,12 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         state.stops[0].label = `${lngLat[1].toFixed(5)}, ${lngLat[0].toFixed(5)}`;
         await refreshRoute(true);
         const label = await reverseGeocode(lngLat);
-        state.stops[0].label = label;
+        if (locationRequest !== locating || state.stops[0] !== pickup || pickup.lngLat !== lngLat) return;
+        pickup.label = label;
         render();
       },
       () => {
+        if (locationRequest !== locating) return;
         state.statusMsg = "Could not read your location. Check browser permission.";
         render();
       },
@@ -367,7 +427,15 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     );
   }
 
+  function cancelInteractions() {
+    ++locating;
+    cancelSearch();
+    exitPickMode();
+    state.statusMsg = "";
+  }
+
   function setMode(mode) {
+    cancelInteractions();
     if (state.mode === mode) return;
     const prevMode = state.mode;
     state.mode = mode;
@@ -383,6 +451,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function swapEndpoints() {
+    cancelInteractions();
     const first = state.stops[0];
     const lastIdx = state.stops.length - 1;
     const last = state.stops[lastIdx];
@@ -393,14 +462,17 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function addIntermediateStop() {
+    cancelInteractions();
     const extraCount = state.stops.filter((s) => s.role === "stop").length;
     if (extraCount >= 4) return;
     const insertAt = state.stops.length - 1;
     state.stops.splice(insertAt, 0, makeStop("stop"));
-    render();
+    refreshRoute(false);
+    bodyEl.querySelector(`.stop-input[data-index="${insertAt}"]`)?.focus();
   }
 
   function removeStop(index) {
+    cancelInteractions();
     if (state.stops[index]?.role !== "stop") return;
     state.stops.splice(index, 1);
     refreshRoute(true);
@@ -451,7 +523,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     }
 
     if (state.route) {
-      lines.push(`Route: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min driving)`);
+      lines.push(`Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min driving)`);
     }
     lines.push(`Bus: ${fare.vehicle.name} (up to ${fare.vehicle.seats} pax)`);
     lines.push(`Passengers: ${state.passengers || "-"}`);
@@ -462,22 +534,22 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
   function renderStepsHeader() {
     const canAdvance = canProceedToEstimate();
-    const labels = ["1. Route & Mode", "2. Bus & Price", "3. Confirm"];
+    const labels = ["Route & Mode", "Bus & Price", "Confirm"];
     stepsEl.innerHTML = labels
       .map((label, idx) => {
         const num = idx + 1;
         const cls = num === state.step ? "is-active" : num < state.step ? "is-done" : "";
-        const disabled = num > 1 && !canAdvance;
+        const disabled = (num > 1 && !canAdvance) || (num === 3 && (state.step === 1 || !canConfirm()));
         const current = num === state.step ? 'aria-current="step"' : "";
-        const tip = disabled ? 'title="Set pickup and drop-off first"' : "";
-        return `<button type="button" class="step-pill ${cls}" data-step="${num}" ${disabled ? "disabled" : ""} ${current} ${tip}>${label}</button>`;
+        const tip = disabled && !canAdvance && !state.routing ? 'title="Set pickup and drop-off first"' : "";
+        return `<button type="button" class="step-pill ${cls}" data-step="${num}" ${disabled ? "disabled" : ""} ${current} ${tip}><span>${num < state.step ? "✓" : num}</span>${label}</button>`;
       })
       .join("");
 
     stepsEl.querySelectorAll(".step-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         const num = Number(btn.dataset.step);
-        if (num === state.step || (num > 1 && !canProceedToEstimate())) return;
+        if (num === state.step || (num > 1 && !canProceedToEstimate()) || (num === 3 && !canConfirm())) return;
         exitPickMode(false);
         state.openPicker = null;
         state.step = num;
@@ -540,6 +612,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const waypoints = validWaypoints();
     if (!opt || !pickupLngLat || waypoints.length < 2) return;
 
+    if (state.routing) return;
+    state.step = 1;
     state.useExactPickup = !state.useExactPickup;
     const activeOpt = state.useExactPickup ? null : opt;
     const effectiveWaypoints = activeOpt ? [activeOpt.optimizedLngLat, ...waypoints.slice(1)] : waypoints;
@@ -547,6 +621,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     routeAbort?.abort();
     routeAbort = new AbortController();
     const token = ++routeToken;
+    state.route = null;
+    routeLayer.setRoute(null);
     state.routing = true;
     routeLayer.setPickupZone(pickupLngLat, {
       radiusMeters: 100,
@@ -563,9 +639,11 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.routing = false;
       routeLayer.setRoute(route?.geometry ?? null);
       render();
+      if (route?.geometry) routeLayer.fitRoute([...waypoints, ...route.geometry.coordinates]);
     } catch (err) {
-      if (err?.name === "AbortError") return;
+      if (token !== routeToken || err?.name === "AbortError") return;
       state.routing = false;
+      state.statusMsg = "Route unavailable. Adjust a pin to retry.";
       render();
     }
   }
@@ -581,7 +659,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
             (pickupLngLat[1] + state.pickupOptimization.optimizedLngLat[1]) / 2,
           ]
         : pickupLngLat;
-      map.flyTo({ center: target, zoom: 17.2, bearing: 0, pitch: map.getPitch(), duration: 750, essential: true });
+      routeLayer.pauseCamera();
+      map.flyTo({ center: target, zoom: 17.2, bearing: 0, pitch: map.getPitch(), duration: 750 });
     });
   }
 
@@ -601,11 +680,11 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         ? `Depart ${esc(state.time)}: <strong>${esc(pickupTiming.shortLabel)} (${impact(pickupTiming)})</strong> · Return ${esc(state.returnTime)}: <strong>${esc(returnTiming.shortLabel)} (${impact(returnTiming)})</strong>`
         : `Departure ${esc(state.time)}: <strong>${esc(pickupTiming.label)} (${impact(pickupTiming)})</strong>`;
     return `
-      <div class="timing-notice timing-notice--${activeBand}" id="timing-notice">
-        <div class="timing-notice-title">Departure time affects bus price</div>
+      <details class="timing-notice timing-notice--${activeBand}" id="timing-notice" ${timingOpen ? "open" : ""}>
+        <summary>Departure time affects bus price</summary>
         <div class="timing-notice-current">${status}</div>
         <div class="timing-notice-bands">Peak 07:00–09:30 &amp; 17:00–20:00 (+${sym}${CONFIG.timing.peakSurcharge}) · Late-night 23:00–07:00 (+${sym}${CONFIG.timing.midnightSurcharge}) · Off-peak (${sym}0)</div>
-      </div>
+      </details>
     `;
   }
 
@@ -639,10 +718,12 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
                 value="${esc(stop.label)}"
                 placeholder="${esc(placeholder)}"
                 autocomplete="off"
+                autocapitalize="off" enterkeyhint="search"
+                role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="hits-${index}"
                 spellcheck="false"
                 aria-label="${esc(stopTitle(index))}"
               >
-              <div class="suggestions" data-suggestions="${index}" hidden></div>
+              <div class="suggestions" data-suggestions="${index}" id="hits-${index}" role="listbox" aria-label="${esc(stopTitle(index))}" hidden></div>
             </div>
             <div class="stop-actions">
               ${
@@ -795,6 +876,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
     const liveEstimate = `
       <div class="live-estimate" aria-live="polite">
+        ${vehicleIcon(smallBus.seats)}
         <div class="live-estimate-main">
           <strong>${esc(estTitle)}</strong>
           <span>${esc(estSub)}</span>
@@ -804,9 +886,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     `;
 
     const ready = canProceedToEstimate();
+    const problem = scheduleError(state) || state.statusMsg;
+    const nextLabel = state.routing ? "Calculating route…" : problem ? "See All Buses →" :
+      state.mode === "disposal" ? "Set Pickup (A) to continue" :
+      state.stops.some(s => s.role === "stop" && !s.lngLat) ? "Set intermediate stops" : "Set Pickup (A) & Drop-off (B)";
 
     bodyEl.innerHTML = `
-      <div class="mode-tabs" role="tablist" aria-label="Charter trip type">${modeTabs}</div>
+      <div class="mode-tabs" role="group" aria-label="Charter trip type">${modeTabs}</div>
 
       <div class="stops-list">${stopRows}</div>
 
@@ -841,51 +927,126 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       ${buildTimingNoticeMarkup()}
 
-      ${state.statusMsg ? `<p class="status-msg">${esc(state.statusMsg)}</p>` : ""}
+      ${problem ? `<p class="status-msg" role="alert">${esc(problem)}</p>` : ""}
       ${buildPickupOptMarkup(smallBus.id)}
       ${liveEstimate}
 
       <button type="button" class="primary-btn" id="to-step-2" ${ready ? "" : "disabled"}>
-        ${ready ? `See All Buses (from ${smallFare.symbol}${smallFare.total}) →` : state.mode === "disposal" ? "Set Pickup (A) to continue" : "Set Pickup (A) & Drop-off (B)"}
+        ${ready ? `See All Buses (from ${smallFare.symbol}${smallFare.total}) →` : nextLabel}
       </button>
     `;
 
+    bodyEl.querySelector("#timing-notice").ontoggle = event => {
+      if (event.target.isConnected) timingOpen = event.target.open;
+    };
+    for (const button of bodyEl.querySelectorAll("[data-open-picker]")) {
+      button.setAttribute("aria-label", button.previousElementSibling.textContent + " " + button.textContent.trim());
+    }
     attachStep1Listeners();
   }
 
-  function renderSuggestions(index, items) {
+  function attachSearch(input) {
+    const index = Number(input.dataset.index);
+    const stop = state.stops[index];
     const box = bodyEl.querySelector(`[data-suggestions="${index}"]`);
-    if (!box) return;
-    if (!items.length) {
+    let items = [];
+    let current = -1;
+    function close() {
+      items = [];
+      current = -1;
       box.hidden = true;
-      box.innerHTML = "";
-      return;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      if (activeSearchIndex === index) cancelSearch();
     }
-    box.hidden = false;
-    box.innerHTML = items
-      .map(
-        (item, i) => `
-          <button type="button" class="suggestion-item" data-sugg="${i}">
-            <strong>${esc(item.name)}</strong>
-            <span>${esc(item.subtitle)}</span>
-          </button>
-        `
-      )
-      .join("");
-
-    box.querySelectorAll(".suggestion-item").forEach((btn) => {
-      btn.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        const item = items[Number(btn.dataset.sugg)];
+    function select(item) {
+      if (!input.isConnected || !item) return;
+      close();
+      if (index === 0) resetPickupOptimization();
+      Object.assign(stop, { label: item.label, lngLat: item.lngLat });
+      state.statusMsg = "";
+      input.blur();
+      refreshRoute(true);
+    }
+    function display(results, message) {
+      items = results;
+      current = -1;
+      box.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      box.innerHTML = items.length ? items.map((item, i) => `
+        <button type="button" class="suggestion-item" role="option" aria-selected="false"
+          tabindex="-1" id="hit-${index}-${i}" data-sugg="${i}">
+          <strong>${esc(item.name)}</strong><span>${esc(item.subtitle)}</span>
+        </button>`).join("") : `<div class="search-state" role="status">${message}</div>`;
+    }
+    function search(explicit = false) {
+      close();
+      const query = input.value.trim();
+      if (query.length < 2) return;
+      cancelSearch();
+      activeSearchIndex = index;
+      searchTimer = setTimeout(async () => {
+        const controller = searchAbort = new AbortController();
+        display([], "Searching…");
+        const results = await searchPlaces(query, controller.signal, explicit).catch(() => []);
+        if (controller.signal.aborted || !input.isConnected || activeSearchIndex !== index) return;
+        display(results, explicit ? "No matches. Try a map pin." : "No matches. Press Enter to search again.");
+      }, explicit ? 0 : 300);
+    }
+    box.onmousedown = event => event.preventDefault();
+    box.onclick = event => {
+      const button = event.target.closest("[data-sugg]");
+      if (button) select(items[Number(button.dataset.sugg)]);
+    };
+    input.onkeydown = event => {
+      if (event.isComposing) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        if (items.length) select(items[Math.max(0, current)]);
+        else search(true);
+      } else if (items.length && ["ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault();
+        const dir = event.key === "ArrowDown" ? 1 : -1;
+        current = current < 0 ? (dir === 1 ? 0 : items.length - 1) : (current + dir + items.length) % items.length;
+        const option = box.children[current];
+        input.setAttribute("aria-activedescendant", option.id);
+        Array.from(box.children).forEach(node => node.setAttribute("aria-selected", String(node === option)));
+        option.scrollIntoView({block:"nearest"});
+      }
+    };
+    input.oninput = () => {
+      if (index === 0) ++locating;
+      state.statusMsg = "";
+      stop.label = input.value;
+      if (state.pickingIndex !== null) {
+        state.pickingIndex = null;
+        map.getCanvas().style.cursor = "";
+        pickBannerEl.hidden = true;
+        bodyEl.querySelector(".icon-btn.is-active")?.classList.remove("is-active");
+      }
+      if (stop.lngLat || state.routing || state.route) {
+        stop.lngLat = null;
         if (index === 0) resetPickupOptimization();
-        state.stops[index].label = item.label;
-        state.stops[index].lngLat = item.lngLat;
-        state.statusMsg = "";
-        box.hidden = true;
-        activeSearchIndex = null;
-        refreshRoute(true);
-      });
-    });
+        invalidateRoute();
+        routeLayer.setPickupZone(state.stops[0].lngLat);
+        routeLayer.setMarkers(state.stops, handleMarkerDrag);
+        // The estimate and actions must be cleared without losing the cursor.
+        render();
+        return;
+      }
+      bodyEl.querySelector("#to-step-2").disabled = !canProceedToEstimate();
+      renderStepsHeader();
+      if (!input.matches(":focus")) return;
+      search();
+    };
+    input.onfocus = () => { if (!stop.lngLat) search(); };
+    input.onblur = () => {
+      if (!input.isConnected || activeSearchIndex !== index) return;
+      setTimeout(() => { if (input.isConnected && document.activeElement !== input) close(); }, 160);
+    };
   }
 
   function attachStep1Listeners() {
@@ -909,54 +1070,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       btn.addEventListener("click", () => removeStop(Number(btn.dataset.index)));
     });
 
-    bodyEl.querySelectorAll(".stop-input").forEach((input) => {
-      const idx = Number(input.dataset.index);
-
-      input.addEventListener("input", () => {
-        const val = input.value;
-        state.stops[idx].label = val;
-        if (state.stops[idx].lngLat) {
-          state.stops[idx].lngLat = null;
-          if (idx === 0) {
-            resetPickupOptimization();
-            routeLayer.setPickupZone(null);
-          } else {
-            state.pickupOptimization = null;
-            state.pickupZoneChecked = false;
-            routeLayer.setPickupZone(state.stops[0]?.lngLat ?? null, { radiusMeters: 100 });
-          }
-          routeLayer.setMarkers(state.stops, handleMarkerDrag);
-          routeLayer.setRoute(null);
-          state.route = null;
-          const nextBtn = bodyEl.querySelector("#to-step-2");
-          if (nextBtn) nextBtn.disabled = !canProceedToEstimate();
-          renderStepsHeader();
-        }
-        clearTimeout(searchTimer);
-        searchAbort?.abort();
-        if (val.trim().length < 2) {
-          renderSuggestions(idx, []);
-          return;
-        }
-        activeSearchIndex = idx;
-        searchTimer = setTimeout(async () => {
-          searchAbort = new AbortController();
-          try {
-            const hits = await searchPlaces(val, searchAbort.signal);
-            if (activeSearchIndex === idx) renderSuggestions(idx, hits);
-          } catch (err) {
-            if (err?.name !== "AbortError") renderSuggestions(idx, []);
-          }
-        }, 260);
-      });
-
-      input.addEventListener("blur", () => {
-        setTimeout(() => {
-          const box = bodyEl.querySelector(`[data-suggestions="${idx}"]`);
-          if (box) box.hidden = true;
-        }, 120);
-      });
-    });
+    bodyEl.querySelectorAll(".stop-input").forEach(attachSearch);
 
     bodyEl.querySelectorAll("[data-open-picker]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -1036,7 +1150,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
 
     bodyEl.querySelector("#to-step-2")?.addEventListener("click", () => {
-      if (!canProceedToEstimate()) return;
+      if (!canProceedToEstimate()) { render(); return; }
       state.openPicker = null;
       state.step = 2;
       render();
@@ -1075,12 +1189,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const routeSummary =
       state.mode === "disposal"
         ? `${MODE_NAMES[state.mode]} · ${state.hours} hrs · ${timingLabel}`
-        : `${MODE_NAMES[state.mode]} · ${distanceKm.toFixed(1)} km · ${timingLabel}`;
+        : `${MODE_NAMES[state.mode]} · ${distanceKm.toFixed(1)} km${state.route?.fallback ? " (approx.)" : ""} · ${timingLabel}`;
 
     const cardsHtml = quotes
       .map(
         ({ bus, fare }) => `
-          <button type="button" class="bus-card ${bus.id === selected.bus.id ? "is-selected" : ""}" data-bus="${bus.id}">
+          <button type="button" class="bus-card ${bus.id === selected.bus.id ? "is-selected" : ""}" data-bus="${bus.id}" aria-pressed="${bus.id === selected.bus.id}">
+            ${vehicleIcon(bus.seats)}
             <div class="bus-card-main">
               <strong>${esc(bus.name)}</strong>
               <span>Up to ${bus.seats} pax · ${esc(bus.luggage)}</span>
@@ -1103,7 +1218,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       )
       .join("");
 
-    const overCapacity = state.passengers > selected.bus.seats;
+    const warning = passengerError(state.passengers, selected.bus.seats);
 
     bodyEl.innerHTML = `
       <div class="summary-bar">
@@ -1127,17 +1242,17 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       <div class="field-grid">
         <label class="field">
           <span>Passengers</span>
-          <input type="number" id="pax-input" min="1" max="60" value="${esc(state.passengers)}">
+          <input type="number" id="pax-input" inputmode="numeric" min="1" max="${selected.bus.seats}" step="1" aria-describedby="pax-warning" value="${esc(state.passengers)}">
         </label>
         <label class="field">
           <span>Notes (optional)</span>
-          <input type="text" id="notes-input" value="${esc(state.notes)}" placeholder="e.g. flight no, luggage">
+          <input type="text" id="notes-input" maxlength="500" value="${esc(state.notes)}" placeholder="e.g. flight no, luggage">
         </label>
       </div>
-      ${overCapacity ? `<p class="status-msg">Heads up: ${state.passengers} pax exceeds the ${selected.bus.seats}-seater capacity.</p>` : ""}
-
-      <button type="button" class="primary-btn" id="to-step-3">
-        Confirm Booking (${selected.fare.symbol}${selected.fare.total}) →
+      <p id="pax-warning" class="status-msg" role="alert" ${warning ? "" : "hidden"}>${esc(warning)}</p>
+      ${state.routing || state.statusMsg ? `<p class="status-msg" role="status">${esc(state.routing ? "Calculating route…" : state.statusMsg)}</p>` : ""}
+      <button type="button" class="primary-btn" id="to-step-3" ${canConfirm() ? "" : "disabled"}>
+        ${state.routing ? "Calculating route…" : `Confirm Booking (${selected.fare.symbol}${selected.fare.total}) →`}
       </button>
     `;
 
@@ -1154,10 +1269,14 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
 
     bodyEl.querySelector("#pax-input")?.addEventListener("input", (e) => {
-      state.passengers = Math.max(1, Number(e.target.value) || 1);
-      const warn = bodyEl.querySelector(".status-msg");
-      const exceeds = state.passengers > selected.bus.seats;
-      if (exceeds !== Boolean(warn)) render();
+      state.passengers = e.target.value ? Number(e.target.value) : "";
+      const message = passengerError(state.passengers, selected.bus.seats);
+      const warn = bodyEl.querySelector("#pax-warning");
+      warn.hidden = !message;
+      warn.textContent = message;
+      e.target.setAttribute("aria-invalid", String(Boolean(message)));
+      bodyEl.querySelector("#to-step-3").disabled = !canConfirm();
+      renderStepsHeader();
     });
 
     bodyEl.querySelector("#notes-input")?.addEventListener("input", (e) => {
@@ -1165,6 +1284,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
 
     bodyEl.querySelector("#to-step-3")?.addEventListener("click", () => {
+      if (!canConfirm()) { render(); return; }
       state.copied = false;
       state.step = 3;
       render();
@@ -1206,6 +1326,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     bodyEl.innerHTML = `
       <div class="confirm-card">
         <div class="confirm-head">
+          ${vehicleIcon(fare.vehicle.seats)}
           <div>
             <strong>${esc(fare.vehicle.name)}</strong>
             <span>${esc(MODE_NAMES[state.mode])} · ${esc(formatDisplayDate(state.date))} ${esc(state.time)} (${esc(depTag)})</span>
@@ -1216,7 +1337,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         ${buildPickupOptMarkup(fare.vehicle.id, true)}
         ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(formatDisplayDate(state.returnDate))} ${esc(state.returnTime)} (${esc(retTag)})</p>` : ""}
         ${state.mode === "disposal" ? `<p class="confirm-meta">Duration: ${state.hours} hours</p>` : ""}
-        ${state.route ? `<p class="confirm-meta">Route: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
+        ${state.route ? `<p class="confirm-meta">Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
         <p class="confirm-meta">Passengers: ${state.passengers}${state.notes.trim() ? ` · ${esc(state.notes.trim())}` : ""}</p>
       </div>
 
@@ -1236,11 +1357,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         </button>
       </div>
 
-      ${
-        !waHref && !mailHref
-          ? `<p class="fare-note">Set <code>whatsapp</code> or <code>email</code> in <code>src/config.js</code> to enable direct handoff.</p>`
-          : ""
-      }
+      ${manualCopy ? `<textarea id="manual-summary" aria-label="Booking summary" readonly>${esc(summaryText)}</textarea>` : ""}
 
       <div class="step3-footer">
         <button type="button" class="text-btn" id="back-step-2">← Back</button>
@@ -1255,6 +1372,9 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         render();
       } catch {
         state.copied = false;
+        manualCopy = true;
+        render();
+        bodyEl.querySelector("#manual-summary")?.select();
       }
     });
 
@@ -1264,26 +1384,41 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
 
     bodyEl.querySelector("#new-booking")?.addEventListener("click", () => {
-      state.step = 1;
-      state.mode = "oneway";
-      state.stops = [makeStop("pickup"), makeStop("dropoff")];
-      state.route = null;
-      resetPickupOptimization();
-      state.notes = "";
-      state.statusMsg = "";
-      state.copied = false;
-      routeLayer.setRoute(null);
+      cancelInteractions();
+      invalidateRoute();
+      Object.assign(state, initialState());
+      manualCopy = false;
+      timingOpen = false;
       routeLayer.setPickupZone(null);
       routeLayer.setMarkers(state.stops, handleMarkerDrag);
       render();
+      routeLayer.resetView();
     });
   }
 
   function render() {
+    todayIso = defaultDateStr(0);
+    if (state.step > 1 && scheduleError(state)) state.step = 1;
+    if (state.step === 3 && !canConfirm()) state.step = 2;
+    if (state.step !== 3) manualCopy = false;
+    const sameStep = lastStep === state.step;
+    const active = document.activeElement;
+    const focus = sameStep && bodyEl.contains(active) && active.matches("input") ? active : null;
+    const scrollTop = sameStep ? bodyEl.scrollTop : 0;
+    lastStep = state.step;
+    sheetEl.dataset.step = String(state.step);
+    cancelSearch();
     renderStepsHeader();
     if (state.step === 1) renderStep1();
     else if (state.step === 2) renderStep2();
     else renderStep3();
+    bodyEl.scrollTop = scrollTop;
+    if (focus) {
+      const id = focus.id ? "#" + focus.id : `.stop-input[data-index="${focus.dataset.index}"]`;
+      const next = bodyEl.querySelector(id);
+      next?.focus({ preventScroll:true });
+      if (next && focus.selectionStart !== null) next.setSelectionRange(focus.selectionStart, focus.selectionEnd);
+    }
   }
 
   render();

@@ -53,13 +53,7 @@ export const CONFIG = {
   ],
 };
 
-/** Resolve operator contact settings, allowing ?wa=... and ?email=... URL overrides. */
+// Handoff recipients must come from the operator, never from a shared link.
 export function resolveContact() {
-  const params = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
-  const rawWa = params?.get("wa") || CONFIG.whatsapp || "";
-  const rawEmail = params?.get("email") || CONFIG.email || "";
-  return {
-    whatsapp: rawWa.replace(/\D/g, ""),
-    email: rawEmail.trim(),
-  };
+  return { whatsapp: CONFIG.whatsapp.replace(/\D/g, ""), email: CONFIG.email.trim() };
 }

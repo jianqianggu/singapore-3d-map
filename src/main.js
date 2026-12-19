@@ -2,18 +2,30 @@ import { STYLE_URL, prepareStyle, themedStyle, applyTheme } from "./theme.js";
 import { TreeLayer } from "./trees.js";
 import { placeTrees, toLocal } from "./placement.js";
 import { loadCanopyCrowns } from "./canopy.js";
+import { RouteCamera } from "./camera.js";
 import { RouteLayer } from "./routeLayer.js";
 import { initBooking } from "./booking.js";
+import { fetchJSON } from "./request.js";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];
-const SINGAPORE_ISLAND = [[103.60, 1.215], [104.05, 1.472]];
+const MIN_ZOOM = 7.5;
+const MAX_ZOOM = 19.5;
 const MAX_PITCH = 75;
 
 const params = new URLSearchParams(location.search);
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 
+function initialMode() {
+  let mode = params.get("theme");
+  try {
+    mode ??= localStorage.getItem("theme");
+  } catch { /* Browser storage is optional. */ }
+  return ["day", "night"].includes(mode) ? mode : "auto";
+}
+
 const state = {
-  mode: params.get("theme") ?? localStorage.getItem("theme") ?? "auto",
+  mode: initialMode(),
+  styleReady: false,
   style: null,
   trees: new TreeLayer(),
   routeLayer: new RouteLayer(),
@@ -37,26 +49,23 @@ function findLabelAnchor(map) {
   return undefined;
 }
 
-function getOverviewPadding() {
-  if (window.innerWidth <= 640) {
-    const bottom = Math.min(Math.round(window.innerHeight * 0.56), 430);
-    return { top: 64, bottom, left: 16, right: 16 };
-  }
-  return { top: 56, bottom: 32, left: 400, right: 32 };
+// Constrain the focus to Singapore instead of forcing the whole viewport
+// inside maxBounds. Otherwise a tall phone zooms in until the booking sheet
+// obscures the island, even after applying camera padding.
+function constrainView({ lng, lat }, zoom) {
+  const [sw, ne] = SINGAPORE;
+  return {
+    center: new maplibregl.LngLat(
+      Math.min(ne[0], Math.max(sw[0], lng)),
+      Math.min(ne[1], Math.max(sw[1], lat)),
+    ),
+    zoom: Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom)),
+  };
 }
 
-// Keep map strictly north-up (bearing = 0) while allowing smooth pitch/tilt control via
-// right-click drag, Ctrl+drag, two-finger touch tilt, Shift+Up/Down, and the Tilt slider.
-function setupNorthUpAndTilt(map) {
+function setupTilt(map, camera) {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
-
-  if (Math.abs(map.getBearing()) > 1e-4) {
-    map.setBearing(0);
-  }
-  map.on("rotate", () => {
-    if (Math.abs(map.getBearing()) > 1e-4) map.setBearing(0);
-  });
 
   // Vertical-only right-click or Ctrl+left-click drag for tilt without rotating bearing.
   const canvas = map.getCanvas();
@@ -112,8 +121,11 @@ function setupNorthUpAndTilt(map) {
   const readout = document.getElementById("tilt-readout");
   if (!toggleBtn || !popover || !slider || !readout) return;
 
+  let lastPitch;
   const syncTiltUI = () => {
     const deg = Math.round(map.getPitch());
+    if (deg === lastPitch) return;
+    lastPitch = deg;
     toggleBtn.textContent = `Tilt ${deg}°`;
     toggleBtn.setAttribute("aria-pressed", String(deg > 3));
     slider.value = String(deg);
@@ -127,17 +139,20 @@ function setupNorthUpAndTilt(map) {
   toggleBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = popover.hidden;
+    if (open) camera.pause();
     popover.hidden = !open;
     toggleBtn.setAttribute("aria-expanded", String(open));
     syncTiltUI();
   });
 
   slider.addEventListener("input", () => {
+    camera.pause();
     map.setPitch(Number(slider.value));
   });
 
   popover.querySelectorAll("[data-tilt]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      camera.pause();
       map.easeTo({ pitch: Number(btn.dataset.tilt), bearing: 0, duration: 350 });
     });
   });
@@ -162,12 +177,12 @@ function setupNorthUpAndTilt(map) {
 }
 
 async function start() {
-  const base = await fetch(STYLE_URL).then((response) => response.json());
-  state.style = prepareStyle(base);
+  document.documentElement.dataset.theme = resolvedMode();
+  if (!window.maplibregl) throw new Error("MapLibre unavailable");
+  state.style = prepareStyle(await fetchJSON(STYLE_URL, undefined, 12000));
   const mode = resolvedMode();
-  document.documentElement.dataset.theme = mode;
 
-  const hasHash = Boolean(location.hash && location.hash.length > 1);
+  const hasHash = /^#\d+(?:\.\d+)?\/-?[\d.]+\/-?[\d.]+/.test(location.hash);
   const map = new maplibregl.Map({
     container: "map",
     style: themedStyle(state.style, mode),
@@ -176,11 +191,11 @@ async function start() {
     pitch: 0,
     bearing: 0,
     maxPitch: MAX_PITCH,
-    minZoom: 9.5,
-    maxZoom: 19.5,
+    minZoom: MIN_ZOOM,
+    maxZoom: MAX_ZOOM,
     dragRotate: false,
     touchPitch: true,
-    maxBounds: [[SINGAPORE[0][0] - 0.1, SINGAPORE[0][1] - 0.1], [SINGAPORE[1][0] + 0.1, SINGAPORE[1][1] + 0.1]],
+    transformConstrain: constrainView,
     attributionControl: false,
     canvasContextAttributes: { antialias: true },
     hash: true,
@@ -188,18 +203,10 @@ async function start() {
   state.map = map;
   window.map = map;
 
-  if (!hasHash) {
-    map.fitBounds(SINGAPORE_ISLAND, {
-      padding: getOverviewPadding(),
-      bearing: 0,
-      pitch: 0,
-      duration: 0,
-    });
-  }
+  const camera = new RouteCamera(map);
+  state.routeLayer.camera = camera;
+  setupTilt(map, camera);
 
-  setupNorthUpAndTilt(map);
-
-  map.addControl(new maplibregl.NavigationControl({ showCompass: false, showZoom: true }), "bottom-right");
   map.addControl(
     new maplibregl.AttributionControl({
       compact: true,
@@ -208,8 +215,21 @@ async function start() {
     }),
     "bottom-right"
   );
+  map.addControl(new maplibregl.NavigationControl({ showCompass: false, showZoom: true }), "bottom-right");
+  // The expanded attribution can occupy most of a phone's map above the
+  // sheet. Keep its accessible summary button and native expand/collapse.
+  const narrow = matchMedia("(max-width: 640px), (max-width: 780px) and (orientation: portrait)");
+  const compactAttribution = () => {
+    if (narrow.matches) {
+      map.getContainer().querySelector(".maplibregl-ctrl-attrib[open] summary")?.click();
+    }
+  };
+  compactAttribution();
+  narrow.addEventListener("change", compactAttribution);
+  map.once("remove", () => narrow.removeEventListener("change", compactAttribution));
 
   map.once("style.load", () => {
+    state.styleReady = true;
     // Trees and booking route go above bridges and 3D buildings, and below map labels.
     const labelAnchor = findLabelAnchor(map);
     map.addLayer(state.trees, labelAnchor);
@@ -233,6 +253,8 @@ async function start() {
     sheetEl: document.getElementById("booking-sheet"),
     pickBannerEl: document.getElementById("pick-banner"),
   });
+  if (hasHash) map.setPadding(camera.layout().padding);
+  else camera.frame(false, { duration: 0 });
 }
 
 function scheduleTrees(delay = 120) {
@@ -290,10 +312,10 @@ async function updateTrees() {
 
 function setMode(mode) {
   state.mode = mode;
-  localStorage.setItem("theme", mode);
+  try { localStorage.setItem("theme", mode); } catch { /* Private browsing. */ }
   const resolved = resolvedMode();
   document.documentElement.dataset.theme = resolved;
-  if (state.map?.isStyleLoaded()) applyTheme(state.map, state.style, resolved);
+  if (state.styleReady) applyTheme(state.map, state.style, resolved);
   state.trees.setNight(resolved === "night");
   state.routeLayer.setNight(resolved === "night");
   document.querySelectorAll(".map-tools .segmented button").forEach((button) => {
@@ -322,5 +344,15 @@ function setupDisplayControls() {
 
 start().catch((error) => {
   console.error(error);
-  document.body.insertAdjacentHTML("beforeend", `<p style="position:fixed;bottom:16px;left:16px">Could not load the map: ${error.message}</p>`);
+  document.body.classList.add("map-failed");
+  const notice = document.createElement("div");
+  notice.id = "map-error";
+  notice.setAttribute("role", "alert");
+  notice.textContent = "Could not load the map.";
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Retry";
+  retry.addEventListener("click", () => location.reload());
+  notice.append(retry);
+  document.body.append(notice);
 });

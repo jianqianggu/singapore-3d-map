@@ -36,8 +36,10 @@ const COLORS = {
 export class RouteLayer {
   constructor() {
     this.map = null;
+    this.camera = null;
     this.night = false;
     this.markers = [];
+    this.pendingMarkers = null;
     this.pickupSpotMarker = null;
     this.pendingGeo = null;
     this.pendingCircle = null;
@@ -47,6 +49,7 @@ export class RouteLayer {
 
   attach(map, beforeLayerId) {
     this.map = map;
+    map.on('zoomend', () => this._spacePickupMarkers());
     const palette = this.night ? COLORS.night : COLORS.day;
 
     if (!map.getSource(CIRCLE_SOURCE_ID)) {
@@ -158,6 +161,10 @@ export class RouteLayer {
     if (this.pendingPickupSpot) {
       this._renderPickupSpotMarker(this.pendingPickupSpot);
     }
+    if (this.pendingMarkers) {
+      this._renderMarkers(...this.pendingMarkers);
+      this.pendingMarkers = null;
+    }
   }
 
   setNight(night) {
@@ -172,6 +179,7 @@ export class RouteLayer {
   }
 
   setRoute(geometry) {
+    this.camera?.setRoute(geometry?.coordinates);
     const fc = geometry
       ? { type: "FeatureCollection", features: [{ type: "Feature", geometry, properties: {} }] }
       : EMPTY_FC;
@@ -230,9 +238,18 @@ export class RouteLayer {
     const walkNote = spot.walkMeters ? ` (~${spot.walkMeters} m walk)` : "";
     el.title = `Bus pickup spot: ${spot.label}${walkNote}`;
 
-    this.pickupSpotMarker = new maplibregl.Marker({ element: el, draggable: false, anchor: "center" })
+    this.pickupSpotMarker = new maplibregl.Marker({ element: el, subpixelPositioning: true, draggable: false, anchor: "center" })
       .setLngLat(spot.lngLat)
       .addTo(this.map);
+    this._spacePickupMarkers();
+  }
+
+  // Keep A visible and draggable until the short walk is legible.
+  _spacePickupMarkers() {
+    const line = this.pendingWalk?.features[0]?.geometry.coordinates;
+    if (!line || !this.pickupSpotMarker) return;
+    const distance = this.map.project(line[0]).dist(this.map.project(line[1]));
+    this.pickupSpotMarker.getElement().style.visibility = distance < 31 ? "hidden" : "visible";
   }
 
   /**
@@ -241,9 +258,17 @@ export class RouteLayer {
    * @param {(index: number, lngLat: [number, number]) => void} onDragEnd
    */
   setMarkers(stops, onDragEnd) {
+    this.camera?.setPins(stops.map((s) => s.lngLat).filter(Boolean));
+    if (!this.map) {
+      this.pendingMarkers = [stops, onDragEnd];
+      return;
+    }
+    this._renderMarkers(stops, onDragEnd);
+  }
+
+  _renderMarkers(stops, onDragEnd) {
     for (const marker of this.markers) marker.remove();
     this.markers = [];
-    if (!this.map) return;
 
     let viaNum = 0;
     stops.forEach((stop, index) => {
@@ -256,7 +281,7 @@ export class RouteLayer {
       el.textContent = badge;
       el.title = `${stop.label || badge} (drag to adjust)`;
 
-      const marker = new maplibregl.Marker({ element: el, draggable: true, anchor: "center" })
+      const marker = new maplibregl.Marker({ element: el, subpixelPositioning: true, draggable: true, anchor: "center" })
         .setLngLat(stop.lngLat)
         .addTo(this.map);
 
@@ -268,29 +293,19 @@ export class RouteLayer {
     });
   }
 
-  fitRoute(coords, padding) {
-    if (!this.map || !coords?.length) return;
-    const currentPitch = this.map.getPitch();
-    if (coords.length === 1) {
-      this.map.flyTo({
-        center: coords[0],
-        zoom: 16,
-        bearing: 0,
-        pitch: currentPitch,
-        duration: 900,
-        essential: true,
-      });
-      return;
-    }
-    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
-    for (let i = 1; i < coords.length; i++) bounds.extend(coords[i]);
-    this.map.fitBounds(bounds, {
-      padding,
-      maxZoom: 16.2,
-      bearing: 0,
-      pitch: currentPitch,
-      duration: 900,
-      essential: true,
-    });
+  fitRoute(coords) {
+    this.camera?.fitRoute(coords);
+  }
+
+  beginPick() {
+    this.camera?.beginPick();
+  }
+
+  pauseCamera() {
+    this.camera?.pause();
+  }
+
+  resetView() {
+    this.camera?.frame(false);
   }
 }

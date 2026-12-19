@@ -1,3 +1,4 @@
+import { fetchJSON } from "./request.js";
 // Driving road routing and 100 m pickup-zone optimization via OSRM,
 // with straight-line haversine fallback.
 
@@ -79,9 +80,7 @@ export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters 
     const url =
       `https://router.project-osrm.org/table/v1/driving/${coords}` +
       `?sources=${sourcesParam}&destinations=${destIdx}&annotations=distance,duration`;
-    const res = await fetch(url, { signal });
-    if (!res.ok) return null;
-    const data = await res.json();
+    const data = await fetchJSON(url, signal, 2500);
     const baseDistM = data.distances?.[0]?.[0];
     const baseDurS = data.durations?.[0]?.[0] ?? 0;
     if (!Number.isFinite(baseDistM)) return null;
@@ -141,18 +140,19 @@ export async function fetchRoute(waypoints, signal) {
   const coords = waypoints.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";");
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
-    const res = await fetch(url, { signal });
-    if (res.ok) {
-      const data = await res.json();
-      const route = data.routes?.[0];
-      if (route?.geometry) {
-        return {
-          geometry: route.geometry,
-          distanceKm: route.distance / 1000,
-          durationMin: Math.max(Math.round(route.duration / 60), 2),
-          fallback: false,
-        };
-      }
+    const data = await fetchJSON(url, signal, 6000);
+    const route = data.routes?.[0];
+    if (route?.geometry?.type === "LineString" &&
+        Array.isArray(route.geometry.coordinates) && route.geometry.coordinates.length >= 2 &&
+        route.geometry.coordinates.every(p => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1])) &&
+        Number.isFinite(route.distance) && route.distance > 0 &&
+        Number.isFinite(route.duration) && route.duration >= 0) {
+      return {
+        geometry: route.geometry,
+        distanceKm: route.distance / 1000,
+        durationMin: Math.max(Math.round(route.duration / 60), 2),
+        fallback: false,
+      };
     }
   } catch (err) {
     if (err?.name === "AbortError") throw err;

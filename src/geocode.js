@@ -1,3 +1,4 @@
+import { fetchJSON } from "./request.js";
 // Singapore place search (Photon primary + Nominatim fallback) and reverse geocoding.
 
 export const SG_BOUNDS = {
@@ -31,7 +32,7 @@ function formatPhotonFeature(feature) {
     .filter(Boolean)
     .join(", ");
   const subtitle = area || "Singapore";
-  const label = area && !name.includes(p.postcode || "") ? `${name}, ${subtitle}` : name;
+  const label = area && (!p.postcode || !name.includes(p.postcode)) ? `${name}, ${subtitle}` : name;
   return { name, subtitle, label, lngLat };
 }
 
@@ -57,29 +58,24 @@ function formatNominatimItem(item) {
  * @param {string} query
  * @param {AbortSignal} [signal]
  */
-export async function searchPlaces(query, signal) {
+export async function searchPlaces(query, signal, explicit = false) {
   const q = query.trim();
   if (q.length < 2) return [];
 
   try {
     const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=1.35&lon=103.82&bbox=103.59,1.21,104.09,1.48&limit=6`;
-    const res = await fetch(url, { signal });
-    if (res.ok) {
-      const data = await res.json();
-      const hits = (data.features ?? []).map(formatPhotonFeature).filter(Boolean);
-      if (hits.length > 0) return hits;
-    }
+    const data = await fetchJSON(url, signal, 3500);
+    const hits = (data.features ?? []).map(formatPhotonFeature).filter(Boolean);
+    if (hits.length) return hits;
   } catch (err) {
     if (err?.name === "AbortError") throw err;
   }
 
+  if (!explicit) return [];
   try {
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&countrycodes=sg&format=json&addressdetails=1&limit=6`;
-    const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
-    if (res.ok) {
-      const data = await res.json();
-      return (Array.isArray(data) ? data : []).map(formatNominatimItem).filter(Boolean);
-    }
+    const data = await fetchJSON(url, signal);
+    return (Array.isArray(data) ? data : []).map(formatNominatimItem).filter(Boolean);
   } catch (err) {
     if (err?.name === "AbortError") throw err;
   }
@@ -96,9 +92,7 @@ export async function reverseGeocode([lng, lat], signal) {
   const fallback = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=18`;
-    const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
-    if (!res.ok) return fallback;
-    const data = await res.json();
+    const data = await fetchJSON(url, signal);
     const a = data.address ?? {};
     const road = [a.house_number, a.road].filter(Boolean).join(" ");
     const name = data.name || road || a.amenity || a.building || a.suburb || a.neighbourhood;
@@ -123,9 +117,7 @@ export async function reverseGeocodeRoad([lng, lat], preferredRoad = "", signal)
   const fallback = preferredRoad || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json&zoom=17`;
-    const res = await fetch(url, { signal, headers: { Accept: "application/json" } });
-    if (!res.ok) return fallback;
-    const data = await res.json();
+    const data = await fetchJSON(url, signal);
     const a = data.address ?? {};
     const road = preferredRoad || a.road || a.pedestrian || a.suburb || a.neighbourhood;
     const area = [a.suburb || a.neighbourhood || a.city_district, a.postcode]
