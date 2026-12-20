@@ -2,20 +2,21 @@ import { singaporeNow, scheduleError, passengerError, stopsReady } from "./valid
 import { CONFIG, resolveContact } from "./config.js";
 import {
   addDays,
+  describeTimingRate,
   formatDisplayDate,
   formatDisplayTime,
   formatShortDate,
-  formatTime24,
-  meridiemForTime,
+  from12HourParts,
   parseIsoDate,
-  parseTime,
-  ratioToQuarterTime,
   renderDatePicker,
-  renderRateTimeline,
   renderTimePicker,
+  to12HourParts,
+  WHEEL_HOURS,
+  WHEEL_MINUTES,
+  WHEEL_PERIODS,
 } from "./datetimePicker.js";
 import { inSingapore, reverseGeocode, reverseGeocodeRoad, searchPlaces } from "./geocode.js";
-import { classifyDepartureTime, estimateFare } from "./pricing.js";
+import { estimateFare } from "./pricing.js";
 import { fetchRoute, findCheapestPickup } from "./routing.js";
 
 const MODES = [
@@ -101,7 +102,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     pickingIndex: null,
     openPicker: null,
     calView: null,
-    timeMeridiem: "am",
     collapsed: false,
     wasCollapsedBeforePick: false,
     statusMsg: "",
@@ -669,13 +669,116 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
   }
 
-  function buildTimingNoticeMarkup() {
-    return renderRateTimeline({
-      pickupTime: state.time,
-      returnTime: state.mode === "twoway" ? state.returnTime : null,
+  function computeStep1Estimate(extraCount) {
+    const smallBus = CONFIG.fleet[0];
+    const smallFare = estimateFare({
       mode: state.mode,
-      activeTarget: state.openPicker,
+      distanceKm: state.route?.distanceKm ?? 0,
+      hours: state.hours,
+      stopCount: extraCount > 0 ? activeExtraStopsCount() : 0,
+      vehicleId: smallBus.id,
+      pickupTime: state.time,
+      returnTime: state.returnTime,
     });
+
+    const totalTimingSurcharge =
+      smallFare.pickupTiming.surcharge + (smallFare.returnTiming?.surcharge ?? 0);
+    const sym = smallFare.symbol;
+    const timingNote =
+      totalTimingSurcharge > 0
+        ? state.mode === "twoway" && smallFare.returnTiming
+          ? `incl. +${sym}${totalTimingSurcharge} timing`
+          : `incl. +${sym}${totalTimingSurcharge} ${smallFare.pickupTiming.shortLabel.toLowerCase()}`
+        : "";
+
+    let estTitle = `${smallBus.name} (from)`;
+    let estSub = timingNote
+      ? `Base ${sym}${smallBus.base} · ${timingNote} · +${sym}${smallBus.perKm.toFixed(2)}/km`
+      : `Base ${sym}${smallBus.base} · +${sym}${smallBus.perKm.toFixed(2)}/km once A & B set`;
+    let estPrice = `${sym}${smallFare.total}+`;
+
+    if (state.routing) {
+      estTitle = "Calculating route & 100 m pickup…";
+      estSub = `${smallBus.name} · finding cheapest spot in 100 m`;
+      estPrice = "…";
+    } else if (state.mode === "disposal") {
+      estTitle = `${smallBus.name} (est.)`;
+      estSub = timingNote ? `${state.hours} hrs · ${timingNote}` : `${state.hours} hrs · standard rate`;
+      estPrice = `${sym}${smallFare.total}`;
+    } else if (state.route) {
+      const approx = state.route.fallback ? " (est.)" : "";
+      const multiplier = state.mode === "twoway" ? " each way" : "";
+      const zoneNote =
+        state.pickupOptimization && !state.useExactPickup
+          ? " · closer pickup"
+          : state.pickupZoneChecked
+            ? " · 100 m zone checked"
+            : "";
+      const ratePart = timingNote ? ` · ${timingNote}` : "";
+      estTitle = `${smallBus.name} (est.)`;
+      estSub = `${state.route.distanceKm.toFixed(1)} km${multiplier} · ~${state.route.durationMin} min${approx}${ratePart}${zoneNote}`;
+      estPrice = `${sym}${smallFare.total}`;
+    }
+
+    return { smallBus, smallFare, estTitle, estSub, estPrice };
+  }
+
+  function syncStep1TimingInPlace() {
+    const extraCount = state.stops.filter((s) => s.role === "stop").length;
+    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate(extraCount);
+
+    for (const [pickerKey, timeVal] of [
+      ["pickup-time", state.time],
+      ["return-time", state.returnTime],
+    ]) {
+      const trig = bodyEl.querySelector(`[data-open-picker="${pickerKey}"]`);
+      if (!trig) continue;
+      const valEl = trig.querySelector(".picker-value");
+      if (valEl) valEl.textContent = formatDisplayTime(timeVal);
+      const labelText = trig.previousElementSibling?.textContent ?? "";
+      trig.setAttribute("aria-label", `${labelText} ${formatDisplayTime(timeVal)}`.trim());
+    }
+
+    const rateFoot = bodyEl.querySelector("[data-clock-rate]");
+    if (rateFoot) {
+      const activeTime = state.openPicker === "return-time" ? state.returnTime : state.time;
+      const rate = describeTimingRate(activeTime);
+      rateFoot.className = `clock-rate-foot clock-rate-foot--${rate.band}`;
+      rateFoot.textContent = rate.text;
+    }
+
+    const estMain = bodyEl.querySelector(".live-estimate-main");
+    if (estMain) {
+      const strong = estMain.querySelector("strong");
+      const span = estMain.querySelector("span");
+      if (strong) strong.textContent = estTitle;
+      if (span) span.textContent = estSub;
+    }
+    const priceEl = bodyEl.querySelector(".live-estimate-price");
+    if (priceEl) priceEl.textContent = estPrice;
+
+    const ready = canProceedToEstimate();
+    const problem = scheduleError(state) || state.statusMsg;
+    const errEl = bodyEl.querySelector("#step1-problem");
+    if (errEl) {
+      errEl.hidden = !problem;
+      errEl.textContent = problem;
+    }
+    const nextBtn = bodyEl.querySelector("#to-step-2");
+    if (nextBtn) {
+      nextBtn.disabled = !ready;
+      const nextLabel = state.routing
+        ? "Calculating route…"
+        : problem
+          ? "See All Buses →"
+          : state.mode === "disposal"
+            ? "Set Pickup (A) to continue"
+            : state.stops.some((s) => s.role === "stop" && !s.lngLat)
+              ? "Set intermediate stops"
+              : "Set Pickup (A) & Drop-off (B)";
+      nextBtn.textContent = ready ? `See All Buses (from ${smallFare.symbol}${smallFare.total}) →` : nextLabel;
+    }
+    renderStepsHeader();
   }
 
   function renderStep1() {
@@ -739,15 +842,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       })
       .join("");
 
-    const sym = CONFIG.currencySymbol;
-    const pickupTiming = classifyDepartureTime(state.time);
-    const returnTiming = classifyDepartureTime(state.returnTime);
-    const timeTriggerTag = (t) =>
-      t.surcharge > 0
-        ? `<span class="picker-band picker-band--${t.band}">+${sym}${t.surcharge}</span>`
-        : `<span class="picker-band picker-band--offpeak">Std</span>`;
-
     const calIcon = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 2v4M16 2v4M3 9.5h18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+    const clockIcon = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
     const pickupDateView = state.calView ?? parseIsoDate(state.date);
     const pickupPopover =
@@ -763,8 +859,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         : state.openPicker === "pickup-time"
           ? renderTimePicker({
               value: state.time,
-              meridiem: state.timeMeridiem,
               target: "pickup-time",
+              label: "Pickup time",
             })
           : "";
 
@@ -782,8 +878,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         : state.openPicker === "return-time"
           ? renderTimePicker({
               value: state.returnTime,
-              meridiem: state.timeMeridiem,
               target: "return-time",
+              label: "Return time",
             })
           : "";
 
@@ -802,8 +898,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
             <div class="field">
               <span>Return time</span>
               <button type="button" class="picker-trigger" data-open-picker="return-time" aria-expanded="${state.openPicker === "return-time"}">
-                <span class="picker-value picker-value--time"><i class="rate-dot rate-dot--${returnTiming.band}"></i>${esc(formatDisplayTime(state.returnTime))}</span>
-                ${timeTriggerTag(returnTiming)}
+                <span class="picker-value">${esc(formatDisplayTime(state.returnTime))}</span>
+                <span class="picker-icon">${clockIcon}</span>
               </button>
             </div>
           </div>
@@ -822,47 +918,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           `
           : "";
 
-    const smallBus = CONFIG.fleet[0];
-    const smallFare = estimateFare({
-      mode: state.mode,
-      distanceKm: state.route?.distanceKm ?? 0,
-      hours: state.hours,
-      stopCount: extraCount > 0 ? activeExtraStopsCount() : 0,
-      vehicleId: smallBus.id,
-      pickupTime: state.time,
-      returnTime: state.returnTime,
-    });
-
-    const timingSummary =
-      state.mode === "twoway" && smallFare.returnTiming
-        ? `${smallFare.pickupTiming.shortLabel} + ${smallFare.returnTiming.shortLabel}`
-        : smallFare.pickupTiming.shortLabel;
-
-    let estTitle = `${smallBus.name} (from)`;
-    let estSub = `Base + timing · +${smallFare.symbol}${smallBus.perKm.toFixed(2)}/km once A & B set`;
-    let estPrice = `${smallFare.symbol}${smallFare.total}+`;
-
-    if (state.routing) {
-      estTitle = "Calculating route & 100 m pickup…";
-      estSub = `${smallBus.name} · finding cheapest spot in 100 m`;
-      estPrice = "…";
-    } else if (state.mode === "disposal") {
-      estTitle = `${smallBus.name} (est.)`;
-      estSub = `${state.hours} hrs · ${timingSummary}`;
-      estPrice = `${smallFare.symbol}${smallFare.total}`;
-    } else if (state.route) {
-      const approx = state.route.fallback ? " (est.)" : "";
-      const multiplier = state.mode === "twoway" ? " each way" : "";
-      const zoneNote =
-        state.pickupOptimization && !state.useExactPickup
-          ? " · closer pickup applied"
-          : state.pickupZoneChecked
-            ? " · 100 m zone checked"
-            : "";
-      estTitle = `${smallBus.name} (est.)`;
-      estSub = `${state.route.distanceKm.toFixed(1)} km${multiplier} · ~${state.route.durationMin} min${approx}${zoneNote}`;
-      estPrice = `${smallFare.symbol}${smallFare.total}`;
-    }
+    const { smallBus, smallFare, estTitle, estSub, estPrice } = computeStep1Estimate(extraCount);
 
     const liveEstimate = `
       <div class="live-estimate" aria-live="polite">
@@ -906,8 +962,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         <div class="field">
           <span>Pickup time</span>
           <button type="button" class="picker-trigger" data-open-picker="pickup-time" aria-expanded="${state.openPicker === "pickup-time"}">
-            <span class="picker-value picker-value--time"><i class="rate-dot rate-dot--${pickupTiming.band}"></i>${esc(formatDisplayTime(state.time))}</span>
-            ${timeTriggerTag(pickupTiming)}
+            <span class="picker-value">${esc(formatDisplayTime(state.time))}</span>
+            <span class="picker-icon">${clockIcon}</span>
           </button>
         </div>
       </div>
@@ -915,9 +971,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       ${scheduleExtra}
 
-      ${buildTimingNoticeMarkup()}
-
-      ${problem ? `<p class="status-msg" role="alert">${esc(problem)}</p>` : ""}
+      <p id="step1-problem" class="status-msg" role="alert" ${problem ? "" : "hidden"}>${esc(problem)}</p>
       ${buildPickupOptMarkup(smallBus.id)}
       ${liveEstimate}
 
@@ -1068,8 +1122,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           state.openPicker = target;
           if (target === "pickup-date") state.calView = parseIsoDate(state.date);
           else if (target === "return-date") state.calView = parseIsoDate(state.returnDate);
-          else if (target === "pickup-time") state.timeMeridiem = meridiemForTime(state.time);
-          else if (target === "return-time") state.timeMeridiem = meridiemForTime(state.returnTime);
         }
         render();
         if (state.openPicker) {
@@ -1114,37 +1166,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       });
     });
 
-    bodyEl.querySelectorAll("[data-time-meridiem]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.timeMeridiem = btn.dataset.timeMeridiem;
-        render();
-      });
-    });
-
-    bodyEl.querySelectorAll("[data-pick-hour]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const h24 = Number(btn.dataset.pickHour);
-        const cur = state.openPicker === "return-time" ? state.returnTime : state.time;
-        const { minute } = parseTime(cur);
-        const snappedMin = Math.floor(minute / 15) * 15;
-        const next = formatTime24(h24, snappedMin);
-        if (state.openPicker === "return-time") state.returnTime = next;
-        else state.time = next;
-        state.timeMeridiem = meridiemForTime(next);
-        render();
-      });
-    });
-
-    bodyEl.querySelectorAll("[data-pick-time]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const t = btn.dataset.pickTime;
-        if (state.openPicker === "return-time") state.returnTime = t;
-        else state.time = t;
-        state.timeMeridiem = meridiemForTime(t);
-        render();
-      });
-    });
-
     bodyEl.querySelectorAll("[data-close-picker]").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.openPicker = null;
@@ -1152,59 +1173,127 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       });
     });
 
-    bodyEl.querySelectorAll("[data-quick-time]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const t = btn.dataset.quickTime;
-        if (btn.dataset.quickTarget === "return") state.returnTime = t;
-        else state.time = t;
-        if (state.openPicker === "pickup-time" || state.openPicker === "return-time") {
-          state.timeMeridiem = meridiemForTime(t);
-        }
-        render();
-      });
-    });
-
-    const rateBar = bodyEl.querySelector("[data-rate-scrub]");
-    if (rateBar) {
-      const targetField = rateBar.dataset.rateScrub;
-      const applyRatio = (clientX, rect) => {
-        const ratio = (clientX - rect.left) / Math.max(rect.width, 1);
-        const next = ratioToQuarterTime(ratio);
-        const cur = targetField === "return" ? state.returnTime : state.time;
-        if (next === cur) return;
-        if (targetField === "return") state.returnTime = next;
-        else state.time = next;
-        if (state.openPicker === "pickup-time" || state.openPicker === "return-time") {
-          state.timeMeridiem = meridiemForTime(next);
-        }
-        render();
+    const clockPanel = bodyEl.querySelector(".clock-picker");
+    if (clockPanel) {
+      const isReturn = clockPanel.dataset.pickerTarget === "return-time";
+      const cols = {
+        hour: clockPanel.querySelector('[data-wheel-col="hour"]'),
+        minute: clockPanel.querySelector('[data-wheel-col="minute"]'),
+        period: clockPanel.querySelector('[data-wheel-col="period"]'),
       };
-      rateBar.addEventListener("pointerdown", (e) => {
-        e.preventDefault();
-        const rect = rateBar.getBoundingClientRect();
-        applyRatio(e.clientX, rect);
-        const onMove = (ev) => applyRatio(ev.clientX, rect);
-        const onUp = () => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerup", onUp);
-          window.removeEventListener("pointercancel", onUp);
-        };
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onUp);
-      });
-      rateBar.addEventListener("keydown", (e) => {
-        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-        e.preventDefault();
-        const cur = targetField === "return" ? state.returnTime : state.time;
-        const { totalMin } = parseTime(cur);
-        const nextMin = (totalMin + (e.key === "ArrowRight" ? 15 : -15) + 1440) % 1440;
-        const next = formatTime24(Math.floor(nextMin / 60), nextMin % 60);
-        if (targetField === "return") state.returnTime = next;
-        else state.time = next;
-        render();
-        bodyEl.querySelector("[data-rate-scrub]")?.focus();
-      });
+      const lists = { hour: WHEEL_HOURS, minute: WHEEL_MINUTES, period: WHEEL_PERIODS };
+      const getRowHeight = (col) => col?.querySelector(".wheel-item")?.offsetHeight || 38;
+
+      const initParts = to12HourParts(isReturn ? state.returnTime : state.time);
+      const initIndices = {
+        hour: Math.max(0, WHEEL_HOURS.indexOf(initParts.hour12)),
+        minute: Math.max(0, WHEEL_MINUTES.indexOf(initParts.minute)),
+        period: Math.max(0, WHEEL_PERIODS.indexOf(initParts.period)),
+      };
+
+      const setColScrollImmediate = (col, idx) => {
+        if (!col) return;
+        col.scrollTop = idx * getRowHeight(col);
+      };
+      setColScrollImmediate(cols.hour, initIndices.hour);
+      setColScrollImmediate(cols.minute, initIndices.minute);
+      setColScrollImmediate(cols.period, initIndices.period);
+
+      const readIndex = (key) => {
+        const col = cols[key];
+        if (!col) return 0;
+        const max = lists[key].length - 1;
+        return Math.min(max, Math.max(0, Math.round(col.scrollTop / getRowHeight(col))));
+      };
+
+      let rafId = 0;
+      const syncFromWheels = () => {
+        rafId = 0;
+        const hi = readIndex("hour");
+        const mi = readIndex("minute");
+        const pi = readIndex("period");
+
+        for (const [key, activeIdx] of [
+          ["hour", hi],
+          ["minute", mi],
+          ["period", pi],
+        ]) {
+          cols[key]?.querySelectorAll(".wheel-item").forEach((el, idx) => {
+            el.classList.toggle("is-selected", idx === activeIdx);
+          });
+        }
+
+        const next = from12HourParts(WHEEL_HOURS[hi], WHEEL_MINUTES[mi], WHEEL_PERIODS[pi]);
+        const prev = isReturn ? state.returnTime : state.time;
+        if (next !== prev) {
+          if (isReturn) state.returnTime = next;
+          else state.time = next;
+          syncStep1TimingInPlace();
+        }
+      };
+
+      for (const key of ["hour", "minute", "period"]) {
+        const col = cols[key];
+        if (!col) continue;
+        let dragged = false;
+
+        col.addEventListener(
+          "scroll",
+          () => {
+            if (!rafId) rafId = requestAnimationFrame(syncFromWheels);
+          },
+          { passive: true }
+        );
+
+        // Tap any visible item to glide it into the center selection band.
+        col.addEventListener("click", (e) => {
+          if (dragged) {
+            dragged = false;
+            return;
+          }
+          const item = e.target.closest(".wheel-item");
+          if (!item) return;
+          const idx = Number(item.dataset.wheelIdx);
+          col.scrollTo({ top: idx * getRowHeight(col), behavior: "smooth" });
+        });
+
+        // Mouse click-and-drag support on desktop (touch uses native momentum scroll).
+        col.addEventListener("pointerdown", (e) => {
+          if (e.pointerType !== "mouse" || e.button !== 0) return;
+          const startY = e.clientY;
+          const startTop = col.scrollTop;
+          dragged = false;
+          col.classList.add("is-dragging");
+          const onMove = (ev) => {
+            const dy = ev.clientY - startY;
+            if (Math.abs(dy) > 4) dragged = true;
+            if (dragged) col.scrollTop = startTop - dy;
+          };
+          const onUp = () => {
+            col.classList.remove("is-dragging");
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onUp);
+            if (dragged) {
+              const snapIdx = readIndex(key);
+              col.scrollTo({ top: snapIdx * getRowHeight(col), behavior: "smooth" });
+            }
+          };
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+          window.addEventListener("pointercancel", onUp);
+        });
+
+        // Keyboard ArrowUp / ArrowDown step smoothly by 1 slot.
+        col.addEventListener("keydown", (e) => {
+          if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+          e.preventDefault();
+          const curIdx = readIndex(key);
+          const max = lists[key].length - 1;
+          const nextIdx = Math.min(max, Math.max(0, curIdx + (e.key === "ArrowDown" ? 1 : -1)));
+          col.scrollTo({ top: nextIdx * getRowHeight(col), behavior: "smooth" });
+        });
+      }
     }
 
     bodyEl.querySelector("#disposal-hours")?.addEventListener("change", (e) => {

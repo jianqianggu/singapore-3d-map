@@ -6,12 +6,12 @@ import { estimateFare } from "../src/pricing.js";
 import { resolveContact } from "../src/config.js";
 import { fetchJSON } from "../src/request.js";
 import {
+  describeTimingRate,
   formatDisplayTime,
   formatShortDate,
-  ratioToQuarterTime,
-  findCheaperNearbySlot,
-  renderRateTimeline,
+  from12HourParts,
   renderTimePicker,
+  to12HourParts,
 } from "../src/datetimePicker.js";
 
 test("Singapore calendar rolls over at 16:00 UTC and returns must be later", () => {
@@ -75,19 +75,32 @@ test("a URL cannot redirect a booking to a different operator", () => {
   finally { delete globalThis.location; }
 });
 
-test("time picker formats 12-hour slots, snaps 24h bar ratios, and suggests nearby savings", () => {
+test("scrollable clock wheel converts 12-hour parts cleanly and describes timing surcharges", () => {
   assert.equal(formatDisplayTime("00:00"), "12:00 AM");
   assert.equal(formatDisplayTime("09:00"), "9:00 AM");
   assert.equal(formatDisplayTime("12:30"), "12:30 PM");
   assert.equal(formatDisplayTime("23:15"), "11:15 PM");
-  assert.equal(ratioToQuarterTime(0), "00:00");
-  assert.equal(ratioToQuarterTime(1), "23:45");
-  assert.equal(findCheaperNearbySlot("09:00")?.time, "09:30");
-  assert.equal(findCheaperNearbySlot("09:00")?.savings, 15);
-  assert.equal(findCheaperNearbySlot("14:00"), null);
-  assert.equal(findCheaperNearbySlot("23:15")?.time, "22:45");
+
+  assert.deepEqual(to12HourParts("00:15"), { hour12: 12, minute: 15, period: "AM" });
+  assert.deepEqual(to12HourParts("09:00"), { hour12: 9, minute: 0, period: "AM" });
+  assert.deepEqual(to12HourParts("12:45"), { hour12: 12, minute: 45, period: "PM" });
+  assert.deepEqual(to12HourParts("14:30"), { hour12: 2, minute: 30, period: "PM" });
+
+  assert.equal(from12HourParts(12, 0, "AM"), "00:00");
+  assert.equal(from12HourParts(9, 15, "AM"), "09:15");
+  assert.equal(from12HourParts(12, 30, "PM"), "12:30");
+  assert.equal(from12HourParts(11, 45, "PM"), "23:45");
+
+  assert.equal(describeTimingRate("09:00").surcharge, 15);
+  assert.equal(describeTimingRate("14:30").surcharge, 0);
+  assert.equal(describeTimingRate("23:15").surcharge, 25);
+
   assert.ok(!formatShortDate("2026-12-21", "2026-12-20").includes("2026"));
   assert.ok(formatShortDate("2027-02-15", "2026-12-20").includes("'27"));
-  assert.ok(renderTimePicker({ value: "09:00", meridiem: "am", target: "pickup-time" }).includes("hour-dot--mixed"));
-  assert.ok(renderRateTimeline({ pickupTime: "09:00", returnTime: null, mode: "oneway" }).includes("9:30 AM saves S$15"));
+
+  const wheelHtml = renderTimePicker({ value: "09:00", target: "pickup-time" });
+  assert.ok(wheelHtml.includes('data-wheel-col="hour"'));
+  assert.ok(wheelHtml.includes('data-wheel-col="minute"'));
+  assert.ok(wheelHtml.includes('data-wheel-col="period"'));
+  assert.ok(wheelHtml.includes("+S$15 added to fare"));
 });

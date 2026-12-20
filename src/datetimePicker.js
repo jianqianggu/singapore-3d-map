@@ -1,5 +1,5 @@
-// Custom mobile-friendly date picker (quick month jumps + calendar),
-// intuitive AM/PM + Hour + 15-minute departure time picker, and 24-hour rate bar.
+// Custom mobile-friendly date picker (quick month jumps + calendar) and
+// scrollable 3-column clock wheel (Hour : 15-min : AM/PM) with post-selection rate display.
 
 import { CONFIG } from "./config.js";
 import { classifyDepartureTime } from "./pricing.js";
@@ -10,17 +10,10 @@ const MONTHS_LONG = [
   "July", "August", "September", "October", "November", "December",
 ];
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
-const QUARTERS = ["00", "15", "30", "45"];
 
-// Pricing segments across the 24-hour day (widths sum to 100%).
-const TIMELINE_SEGMENTS = [
-  { band: "midnight", startMin: 0, endMin: 420, label: "Late-night 12:00 AM–7:00 AM" },
-  { band: "peak", startMin: 420, endMin: 570, label: "Morning peak 7:00 AM–9:30 AM" },
-  { band: "offpeak", startMin: 570, endMin: 1020, label: "Off-peak 9:30 AM–5:00 PM" },
-  { band: "peak", startMin: 1020, endMin: 1200, label: "Evening peak 5:00 PM–8:00 PM" },
-  { band: "offpeak", startMin: 1200, endMin: 1380, label: "Off-peak 8:00 PM–11:00 PM" },
-  { band: "midnight", startMin: 1380, endMin: 1440, label: "Late-night 11:00 PM–12:00 AM" },
-];
+export const WHEEL_HOURS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+export const WHEEL_MINUTES = [0, 15, 30, 45];
+export const WHEEL_PERIODS = ["AM", "PM"];
 
 export function parseIsoDate(iso) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso ?? "").trim());
@@ -85,50 +78,49 @@ export function formatTime24(hour, minute) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+/** Convert "HH:MM" into 12-hour wheel parts: { hour12: 1..12, minute: 0|15|30|45, period: "AM"|"PM" }. */
+export function to12HourParts(timeStr) {
+  const { hour, minute } = parseTime(timeStr);
+  const period = hour < 12 ? "AM" : "PM";
+  const hour12 = hour % 12 || 12;
+  const snappedMin = WHEEL_MINUTES.reduce((best, m) => (Math.abs(m - minute) < Math.abs(best - minute) ? m : best), 0);
+  return { hour12, minute: snappedMin, period };
+}
+
+/** Convert 12-hour wheel parts back to 24-hour "HH:MM". */
+export function from12HourParts(hour12, minute, period) {
+  const h12 = Math.min(12, Math.max(1, Number(hour12) || 12));
+  const h24 = (h12 % 12) + (String(period).toUpperCase() === "PM" ? 12 : 0);
+  const m = Math.min(45, Math.max(0, Number(minute) || 0));
+  return formatTime24(h24, m);
+}
+
 /** Human-friendly 12-hour format, e.g. "9:00 AM", "2:30 PM", "12:15 AM". */
 export function formatDisplayTime(timeStr) {
   const { hour, minute } = parseTime(timeStr);
   const suffix = hour < 12 ? "AM" : "PM";
-  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  const h12 = hour % 12 || 12;
   return `${h12}:${String(minute).padStart(2, "0")} ${suffix}`;
 }
 
-export function meridiemForTime(timeStr) {
-  return parseTime(timeStr).hour < 12 ? "am" : "pm";
-}
-
-/** Snap a 0..1 ratio across the 24-hour bar to the nearest 15-minute slot ("00:00".."23:45"). */
-export function ratioToQuarterTime(ratio) {
-  const clamped = Math.min(Math.max(Number(ratio) || 0, 0), 1);
-  const slotIdx = Math.min(95, Math.max(0, Math.round(clamped * 95)));
-  const totalMin = slotIdx * 15;
-  return formatTime24(Math.floor(totalMin / 60), totalMin % 60);
-}
-
-/**
- * Find the nearest cheaper 15-minute departure slot within 2 hours of `timeStr`
- * so users in a peak or late-night window get a helpful 1-tap saver option.
- */
-export function findCheaperNearbySlot(timeStr) {
-  const current = classifyDepartureTime(timeStr);
-  if (current.surcharge <= 0) return null;
-  const { totalMin } = parseTime(timeStr);
-
-  let best = null;
-  for (let delta = 15; delta <= 120; delta += 15) {
-    for (const dir of [1, -1]) {
-      const candidateMin = (totalMin + dir * delta + 1440) % 1440;
-      const slot = formatTime24(Math.floor(candidateMin / 60), candidateMin % 60);
-      const info = classifyDepartureTime(slot);
-      const savings = current.surcharge - info.surcharge;
-      if (savings <= 0) continue;
-      if (!best || (info.surcharge === 0 && best.surcharge > 0 && delta <= best.delta + 30)) {
-        best = { time: slot, savings, surcharge: info.surcharge, delta };
-        if (info.surcharge === 0) return best;
-      }
-    }
+/** Concise post-selection rate description for a chosen departure time. */
+export function describeTimingRate(timeStr) {
+  const info = classifyDepartureTime(timeStr);
+  const sym = CONFIG.currencySymbol;
+  if (info.surcharge > 0) {
+    return {
+      band: info.band,
+      surcharge: info.surcharge,
+      label: info.shortLabel,
+      text: `${info.label} · +${sym}${info.surcharge} added to fare`,
+    };
   }
-  return best;
+  return {
+    band: "offpeak",
+    surcharge: 0,
+    label: "Off-peak",
+    text: "Off-peak · standard rate (no surcharge)",
+  };
 }
 
 export function renderDatePicker({ value, minDate, viewYear, viewMonth, todayIso, target }) {
@@ -200,140 +192,53 @@ export function renderDatePicker({ value, minDate, viewYear, viewMonth, todayIso
 }
 
 /**
- * Compact 24-hour visual pricing timeline showing Off-peak, Peak, and Late-night windows,
- * live pin(s) for selected departure/return time, and a 1-tap off-peak saver chip when applicable.
+ * Scrollable 3-column clock drum (Hour : 15-min : AM/PM).
+ * Keeps timing selection uncluttered; resulting rate surcharge is displayed below after scrolling.
  */
-export function renderRateTimeline({ pickupTime, returnTime, mode, activeTarget }) {
-  const sym = CONFIG.currencySymbol;
-  const pickupTiming = classifyDepartureTime(pickupTime);
-  const returnTiming = mode === "twoway" && returnTime ? classifyDepartureTime(returnTime) : null;
-  const pickupPct = ((parseTime(pickupTime).totalMin + 7.5) / 1440) * 100;
-  const returnPct = returnTiming ? ((parseTime(returnTime).totalMin + 7.5) / 1440) * 100 : null;
+export function renderTimePicker({ value, target, label = "Pickup time" }) {
+  const { hour12, minute, period } = to12HourParts(value);
+  const rate = describeTimingRate(value);
 
-  const segmentsHtml = TIMELINE_SEGMENTS.map((seg) => {
-    const widthPct = ((seg.endMin - seg.startMin) / 1440) * 100;
-    return `<span class="rate-seg rate-seg--${seg.band}" style="width:${widthPct.toFixed(4)}%" title="${seg.label}"></span>`;
+  const hourItems = WHEEL_HOURS.map(
+    (h, idx) =>
+      `<button type="button" class="wheel-item ${h === hour12 ? "is-selected" : ""}" data-wheel-idx="${idx}" data-wheel-val="${h}" tabindex="-1">${h}</button>`
+  ).join("");
+
+  const minItems = WHEEL_MINUTES.map((m, idx) => {
+    const text = String(m).padStart(2, "0");
+    return `<button type="button" class="wheel-item ${m === minute ? "is-selected" : ""}" data-wheel-idx="${idx}" data-wheel-val="${m}" tabindex="-1">${text}</button>`;
   }).join("");
 
-  const targetTime = activeTarget === "return-time" && returnTime ? returnTime : pickupTime;
-  const targetField = activeTarget === "return-time" && returnTime ? "return" : "pickup";
-  const tip = findCheaperNearbySlot(targetTime);
-
-  let statusHtml;
-  if (mode === "twoway" && returnTiming) {
-    const pText = pickupTiming.surcharge > 0 ? `+${sym}${pickupTiming.surcharge}` : "Std";
-    const rText = returnTiming.surcharge > 0 ? `+${sym}${returnTiming.surcharge}` : "Std";
-    statusHtml = `<span class="rate-status-text">Depart <strong>${pText}</strong> · Return <strong>${rText}</strong></span>`;
-  } else if (pickupTiming.surcharge > 0) {
-    statusHtml = `<span class="rate-status-text"><i class="rate-dot rate-dot--${pickupTiming.band}"></i><strong>${pickupTiming.shortLabel}</strong> (+${sym}${pickupTiming.surcharge})</span>`;
-  } else {
-    statusHtml = `<span class="rate-status-text"><i class="rate-dot rate-dot--offpeak"></i><strong>Off-peak</strong> · standard rate</span>`;
-  }
-
-  const tipBtn = tip
-    ? `<button type="button" class="rate-saver-chip" data-quick-time="${tip.time}" data-quick-target="${targetField}">${formatDisplayTime(tip.time)} saves ${sym}${tip.savings}</button>`
-    : "";
+  const periodItems = WHEEL_PERIODS.map(
+    (p, idx) =>
+      `<button type="button" class="wheel-item ${p === period ? "is-selected" : ""}" data-wheel-idx="${idx}" data-wheel-val="${p}" tabindex="-1">${p}</button>`
+  ).join("");
 
   return `
-    <div class="rate-timeline" id="timing-notice">
-      <div class="rate-timeline-top">
-        ${statusHtml}
-        ${tipBtn}
+    <div class="picker-panel clock-picker" data-picker-target="${target}" role="dialog" aria-label="Scroll to choose ${label.toLowerCase()}">
+      <div class="clock-head">
+        <span class="clock-title">${label}</span>
+        <button type="button" class="clock-done-btn" data-close-picker="1">Done</button>
       </div>
-      <div class="rate-bar-wrap" data-rate-scrub="${targetField}" role="slider" tabindex="0" aria-label="Departure time pricing across 24 hours" aria-valuemin="0" aria-valuemax="1425" aria-valuenow="${parseTime(targetTime).totalMin}" aria-valuetext="${formatDisplayTime(targetTime)}">
-        <div class="rate-bar">${segmentsHtml}</div>
-        <span class="rate-pin rate-pin--${pickupTiming.band}" style="left:${pickupPct.toFixed(2)}%" title="Pickup ${formatDisplayTime(pickupTime)}"></span>
-        ${
-          returnPct !== null
-            ? `<span class="rate-pin rate-pin--return rate-pin--${returnTiming.band}" style="left:${returnPct.toFixed(2)}%" title="Return ${formatDisplayTime(returnTime)}"></span>`
-            : ""
-        }
-      </div>
-      <div class="rate-ticks" aria-hidden="true">
-        <span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span>
-      </div>
-    </div>
-  `;
-}
 
-/**
- * Zero-scroll 15-minute departure time picker:
- * AM/PM toggle -> 4x3 Hour grid (color-coded by pricing band) -> 4 quarter-hour (:00/:15/:30/:45) pills.
- */
-export function renderTimePicker({ value, meridiem, target }) {
-  const sym = CONFIG.currencySymbol;
-  const { hour: selectedHour, minute: selectedMin } = parseTime(value);
-  const selectedMeridiem = selectedHour < 12 ? "am" : "pm";
-  const viewMeridiem = meridiem === "pm" ? "pm" : "am";
-  const currentInfo = classifyDepartureTime(value);
-  const baseHour = viewMeridiem === "am" ? 0 : 12;
-
-  const badgeText = currentInfo.surcharge > 0 ? `+${sym}${currentInfo.surcharge}` : "Std";
-
-  const hoursHtml = Array.from({ length: 12 }, (_, idx) => {
-    const h24 = baseHour + idx;
-    const h12 = idx === 0 ? 12 : idx;
-    const label = `${h12} ${viewMeridiem.toUpperCase()}`;
-    const startInfo = classifyDepartureTime(formatTime24(h24, 0));
-    const endInfo = classifyDepartureTime(formatTime24(h24, 45));
-    const isMixed = startInfo.band !== endInfo.band;
-    const isSelected = h24 === selectedHour;
-    const dotCls = isMixed ? "hour-dot--mixed" : `hour-dot--${startInfo.band}`;
-    const rateHint =
-      startInfo.surcharge > 0 && endInfo.surcharge === 0
-        ? `Peak / Std`
-        : startInfo.surcharge > 0
-          ? `+${sym}${startInfo.surcharge}`
-          : "Standard";
-
-    return `
-      <button type="button" class="time-hour-btn" data-pick-hour="${h24}" aria-pressed="${isSelected}" title="${label} (${rateHint})">
-        <span class="hour-label">${label}</span>
-        <span class="hour-dot ${dotCls}" aria-hidden="true"></span>
-      </button>
-    `;
-  }).join("");
-
-  const displayHour12 = selectedHour % 12 === 0 ? 12 : selectedHour % 12;
-  const quartersHtml = QUARTERS.map((q) => {
-    const mNum = Number(q);
-    const slot = formatTime24(selectedHour, mNum);
-    const info = classifyDepartureTime(slot);
-    const isSelected = mNum === selectedMin;
-    const tag = info.surcharge > 0 ? `+${sym}${info.surcharge}` : "Std";
-    return `
-      <button type="button" class="time-quarter-btn time-quarter--${info.band}" data-pick-time="${slot}" aria-pressed="${isSelected}">
-        <strong>${displayHour12}:${q}</strong>
-        <small>${tag}</small>
-      </button>
-    `;
-  }).join("");
-
-  return `
-    <div class="picker-panel time-picker" data-picker-target="${target}" role="dialog" aria-label="Choose 15-minute departure time">
-      <div class="time-picker-head">
-        <div class="time-picker-current">
-          <strong>${formatDisplayTime(value)}</strong>
-          <span class="picker-band picker-band--${currentInfo.band}">${badgeText}</span>
-        </div>
-        <div class="time-head-controls">
-          <div class="time-meridiem" role="tablist" aria-label="AM or PM">
-            <button type="button" class="meridiem-btn" data-time-meridiem="am" aria-pressed="${viewMeridiem === "am"}">AM</button>
-            <button type="button" class="meridiem-btn" data-time-meridiem="pm" aria-pressed="${viewMeridiem === "pm"}">PM</button>
+      <div class="clock-wheel">
+        <div class="wheel-highlight" aria-hidden="true"></div>
+        <div class="wheel-columns">
+          <div class="wheel-col" data-wheel-col="hour" tabindex="0" role="listbox" aria-label="Hour">
+            ${hourItems}
           </div>
-          <button type="button" class="time-done-btn" data-close-picker="1">Done</button>
+          <span class="wheel-colon" aria-hidden="true">:</span>
+          <div class="wheel-col" data-wheel-col="minute" tabindex="0" role="listbox" aria-label="Minute (15-minute intervals)">
+            ${minItems}
+          </div>
+          <div class="wheel-col wheel-col--period" data-wheel-col="period" tabindex="0" role="listbox" aria-label="AM or PM">
+            ${periodItems}
+          </div>
         </div>
       </div>
 
-      <div class="time-hour-grid" role="group" aria-label="Hour (${viewMeridiem.toUpperCase()})">${hoursHtml}</div>
-
-      <div class="time-quarter-divider" aria-hidden="true"><span>15-min intervals</span></div>
-      <div class="time-quarter-grid" role="group" aria-label="15-minute intervals for ${displayHour12} ${selectedMeridiem.toUpperCase()}">${quartersHtml}</div>
-
-      <div class="time-legend" aria-label="Pricing bands">
-        <span><i class="rate-dot rate-dot--offpeak"></i>Std (${sym}0)</span>
-        <span><i class="rate-dot rate-dot--peak"></i>Peak (+${sym}${CONFIG.timing.peakSurcharge})</span>
-        <span><i class="rate-dot rate-dot--midnight"></i>Late (+${sym}${CONFIG.timing.midnightSurcharge})</span>
+      <div class="clock-rate-foot clock-rate-foot--${rate.band}" data-clock-rate aria-live="polite">
+        ${rate.text}
       </div>
     </div>
   `;
