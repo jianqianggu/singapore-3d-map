@@ -5,6 +5,8 @@ import { fetchRoute, findCheapestPickup } from "../src/routing.js";
 import { estimateFare } from "../src/pricing.js";
 import { resolveContact } from "../src/config.js";
 import { fetchJSON } from "../src/request.js";
+import { inSingapore } from "../src/border.js";
+import { searchPlaces } from "../src/geocode.js";
 import {
   describeTimingRate,
   formatDisplayTime,
@@ -103,4 +105,59 @@ test("scrollable clock wheel converts 12-hour parts cleanly and describes timing
   assert.ok(wheelHtml.includes('data-wheel-col="minute"'));
   assert.ok(wheelHtml.includes('data-wheel-col="period"'));
   assert.ok(wheelHtml.includes("+S$15 added to fare"));
+});
+
+test("Singapore border strictly allows Singapore locations and rejects Malaysia and Indonesia", async t => {
+  const inside = [
+    [103.8591, 1.2834], // Marina Bay
+    [103.9915, 1.3644], // Changi Airport
+    [103.7690, 1.4463], // Woodlands Checkpoint (SG)
+    [103.7785, 1.4525], // Woodlands Waterfront
+    [103.6363, 1.3484], // Tuas Checkpoint (SG)
+    [103.8415, 1.2465], // Sentosa Cove
+    [103.6980, 1.2660], // Jurong Island
+    [103.9125, 1.4215], // Punggol Point
+    [103.9630, 1.4125], // Pulau Ubin
+  ];
+  const outside = [
+    [103.7644, 1.4625], // JB Sentral (Malaysia)
+    [103.7689, 1.4545], // Causeway north side (Malaysia)
+    [103.6299, 1.4272], // Iskandar Puteri (Malaysia)
+    [103.6195, 1.3595], // Second Link MY side
+    [103.9040, 1.4700], // Pasir Gudang (Malaysia)
+    [104.1050, 1.3650], // Pengerang (Malaysia)
+    [104.0530, 1.1300], // Batam Centre (Indonesia)
+    [103.8890, 1.1530], // Pulau Belakang Padang (Indonesia)
+  ];
+  for (const pt of inside) assert.ok(inSingapore(pt), `expected inside SG: ${pt}`);
+  for (const pt of outside) assert.ok(!inSingapore(pt), `expected outside SG: ${pt}`);
+
+  // stopsReady rejects foreign stops
+  assert.ok(!stopsReady([{ role: "pickup", lngLat: [103.85, 1.29] }, { role: "dropoff", lngLat: [103.7644, 1.4625] }], "oneway"));
+
+  // fetchRoute rejects foreign endpoints and cross-border routes
+  assert.equal(await fetchRoute([[103.85, 1.29], [103.7644, 1.4625]]), null);
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      routes: [{
+        distance: 5000,
+        duration: 400,
+        geometry: { type: "LineString", coordinates: [[103.7690, 1.4463], [103.7644, 1.4625], [103.7785, 1.4525]] },
+      }],
+    })
+  );
+  assert.equal(await fetchRoute([[103.7690, 1.4463], [103.7785, 1.4525]]), null);
+
+  // searchPlaces filters out Malaysian Photon hits even inside the search bbox
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      features: [
+        { geometry: { coordinates: [103.7636, 1.4619] }, properties: { name: "JB City Square", countrycode: "MY" } },
+        { geometry: { coordinates: [103.8566, 1.3114] }, properties: { name: "City Square Mall", countrycode: "SG", postcode: "208539" } },
+      ],
+    })
+  );
+  const hits = await searchPlaces("City Square");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].name, "City Square Mall");
 });

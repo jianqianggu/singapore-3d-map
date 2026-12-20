@@ -1,31 +1,17 @@
 import { fetchJSON } from "./request.js";
+import { SG_BOUNDS, inSingapore } from "./border.js";
 // Singapore place search (Photon primary + Nominatim fallback) and reverse geocoding.
 
-export const SG_BOUNDS = {
-  minLng: 103.58,
-  minLat: 1.15,
-  maxLng: 104.10,
-  maxLat: 1.49,
-};
-
-export function inSingapore([lng, lat]) {
-  return (
-    Number.isFinite(lng) &&
-    Number.isFinite(lat) &&
-    lng >= SG_BOUNDS.minLng &&
-    lng <= SG_BOUNDS.maxLng &&
-    lat >= SG_BOUNDS.minLat &&
-    lat <= SG_BOUNDS.maxLat
-  );
-}
+export { SG_BOUNDS, inSingapore };
 
 function formatPhotonFeature(feature) {
   const coords = feature?.geometry?.coordinates;
   if (!Array.isArray(coords) || coords.length < 2) return null;
+  const p = feature.properties ?? {};
+  if (p.countrycode && String(p.countrycode).toUpperCase() !== "SG") return null;
   const lngLat = [Number(coords[0]), Number(coords[1])];
   if (!inSingapore(lngLat)) return null;
 
-  const p = feature.properties ?? {};
   const streetLine = [p.housenumber, p.street].filter(Boolean).join(" ");
   const name = p.name || streetLine || p.district || p.suburb || "Singapore";
   const area = [streetLine && streetLine !== name ? streetLine : null, p.district || p.suburb, p.postcode]
@@ -37,9 +23,10 @@ function formatPhotonFeature(feature) {
 }
 
 function formatNominatimItem(item) {
+  const a = item.address ?? {};
+  if (a.country_code && String(a.country_code).toLowerCase() !== "sg") return null;
   const lngLat = [Number(item.lon), Number(item.lat)];
   if (!inSingapore(lngLat)) return null;
-  const a = item.address ?? {};
   const primary = item.name || [a.house_number, a.road].filter(Boolean).join(" ") || a.suburb || item.display_name.split(",")[0];
   const rest = [
     a.road && a.road !== primary ? a.road : null,
@@ -63,9 +50,9 @@ export async function searchPlaces(query, signal, explicit = false) {
   if (q.length < 2) return [];
 
   try {
-    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=1.35&lon=103.82&bbox=103.59,1.21,104.09,1.48&limit=6`;
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=1.35&lon=103.82&bbox=103.56,1.12,104.14,1.48&limit=10`;
     const data = await fetchJSON(url, signal, 3500);
-    const hits = (data.features ?? []).map(formatPhotonFeature).filter(Boolean);
+    const hits = (data.features ?? []).map(formatPhotonFeature).filter(Boolean).slice(0, 6);
     if (hits.length) return hits;
   } catch (err) {
     if (err?.name === "AbortError") throw err;

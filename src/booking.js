@@ -281,6 +281,12 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       if (token !== routeToken) return;
       state.route = route;
       state.routing = false;
+      if (!route) {
+        state.statusMsg = "Buses only operate within Singapore's borders. Move pins onto Singapore roads.";
+        routeLayer.setRoute(null);
+        render();
+        return;
+      }
 
       routeLayer.setPickupZone(pickupLngLat, {
         radiusMeters: 100,
@@ -326,7 +332,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   async function handleMarkerDrag(index, lngLat) {
     ++locating;
     if (!inSingapore(lngLat)) {
-      state.statusMsg = "Please keep pins inside Singapore.";
+      state.statusMsg = "Buses only operate within Singapore's borders.";
       routeLayer.setMarkers(state.stops, handleMarkerDrag);
       render();
       return;
@@ -376,7 +382,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     if (state.pickingIndex === null) return;
     const lngLat = [event.lngLat.lng, event.lngLat.lat];
     if (!inSingapore(lngLat)) {
-      state.statusMsg = "Selected spot is outside Singapore. Tap inside Singapore.";
+      state.statusMsg = "Buses only operate within Singapore's borders. Tap inside Singapore.";
       exitPickMode(true);
       return;
     }
@@ -409,7 +415,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         if (locationRequest !== locating || state.stops[0] !== pickup) return;
         const lngLat = [pos.coords.longitude, pos.coords.latitude];
         if (!inSingapore(lngLat)) {
-          state.statusMsg = "Your location appears outside Singapore. Search or drop a pin instead.";
+          state.statusMsg = "Buses only operate within Singapore's borders. Search or drop a pin in Singapore.";
           render();
           return;
         }
@@ -642,6 +648,9 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       if (token !== routeToken) return;
       state.route = route;
       state.routing = false;
+      if (!route) {
+        state.statusMsg = "Buses only operate within Singapore's borders. Move pins onto Singapore roads.";
+      }
       routeLayer.setRoute(route?.geometry ?? null);
       render();
       if (route?.geometry) routeLayer.fitRoute([...waypoints, ...route.geometry.coordinates]);

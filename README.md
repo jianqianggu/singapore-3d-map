@@ -63,8 +63,9 @@ export const CONFIG = {
 | `src/booking.js` | 3-step clickable booking UI state machine, live Step 1 small-bus estimate, 100 m pickup-optimization workflow, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
 | `src/datetimePicker.js` | Custom quick-jump multi-month calendar (`Tomorrow`, `+1 wk`, `+1 mo`, `+2 mo`, 4 month tabs) and scrollable 3-column clock drum (`Hour : 15-min : AM/PM`) with post-selection rate surcharge notice |
 | `src/config.js` | Operator WhatsApp/email settings, fleet definitions, SGD rates, and `resolveContact()` |
-| `src/geocode.js` | Singapore-bounded search via Photon (`photon.komoot.io`) with Nominatim fallback & reverse geocoding |
-| `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`), 100 m pickup-zone Table API optimizer (`findCheapestPickup`), geodesic `circlePolygon`, and `1.3×` haversine fallback |
+| `src/border.js` | Official 112-vertex Singapore national border polygon, `inSingapore()` point-in-polygon enforcement, and subtle outside-Singapore service-area mask/border GeoJSON |
+| `src/geocode.js` | Singapore-only search via Photon (`countrycode === "SG"` + border polygon) with Nominatim fallback & reverse geocoding |
+| `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`), 100 m pickup-zone Table API optimizer (`findCheapestPickup`), geodesic `circlePolygon`, strict Singapore border validation, and `1.3×` haversine fallback |
 | `src/routeLayer.js` | Continuous GeoJSON casing/line layers above bridges & 3D layers, 100 m pickup circle, dotted walk connector, draggable `A`/`1..4`/`B` DOM markers, and route framing |
 | `src/pricing.js` | Pure itemized SGD fare estimator (`estimateFare`) |
 | `src/theme.js` | Fetches OpenFreeMap Liberty style once, strips bus POIs and sprite patterns, extrudes solid 3D buildings, applies day/night overrides |

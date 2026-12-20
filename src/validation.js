@@ -1,3 +1,5 @@
+import { inSingapore } from "./border.js";
+
 // All charter times are Singapore wall times, including when the visitor is overseas.
 export function singaporeNow(now = Date.now()) {
   return new Date(now + 8 * 3600_000).toISOString().slice(0, 16);
@@ -18,6 +20,8 @@ export function passengerError(passengers, seats) {
 }
 
 export function stopsReady(stops, mode) {
-  if (!stops[0]?.lngLat) return false;
-  return stops.every(stop => stop.lngLat || (mode === "disposal" && stop.role === "dropoff" && !stop.label.trim()));
+  if (!stops[0]?.lngLat || !inSingapore(stops[0].lngLat)) return false;
+  return stops.every(
+    stop => (stop.lngLat && inSingapore(stop.lngLat)) || (mode === "disposal" && stop.role === "dropoff" && !stop.label.trim())
+  );
 }

@@ -1,6 +1,7 @@
 import { fetchJSON } from "./request.js";
+import { inSingapore } from "./border.js";
 // Driving road routing and 100 m pickup-zone optimization via OSRM,
-// with straight-line haversine fallback.
+// strictly limited within Singapore's borders, with straight-line haversine fallback.
 
 export function haversineKm([lng1, lat1], [lng2, lat2]) {
   const R = 6371;
@@ -58,7 +59,7 @@ function fallbackRoute(waypoints) {
  * @param {AbortSignal} [signal]
  */
 export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters = 100, signal) {
-  if (!Array.isArray(pickupLngLat) || !Array.isArray(nextLngLat)) return null;
+  if (!inSingapore(pickupLngLat) || !inSingapore(nextLngLat)) return null;
 
   const candidates = [pickupLngLat];
   // 4 inner points at 45% radius + 8 outer points at 90% radius.
@@ -83,7 +84,8 @@ export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters 
     const data = await fetchJSON(url, signal, 2500);
     const baseDistM = data.distances?.[0]?.[0];
     const baseDurS = data.durations?.[0]?.[0] ?? 0;
-    if (!Number.isFinite(baseDistM)) return null;
+    const baseSnapped = data.sources?.[0]?.location;
+    if (!Number.isFinite(baseDistM) || (Array.isArray(baseSnapped) && !inSingapore(baseSnapped))) return null;
 
     let best = null;
     for (let i = 1; i < candidates.length; i++) {
@@ -92,6 +94,7 @@ export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters 
       const src = data.sources?.[i];
       const snapped = src?.location;
       if (!Number.isFinite(distM) || !Array.isArray(snapped) || snapped.length < 2) continue;
+      if (!inSingapore(snapped)) continue;
 
       const walkMeters = Math.round(haversineMeters(pickupLngLat, snapped));
       if (walkMeters < 12 || walkMeters > radiusMeters) continue;
@@ -136,7 +139,7 @@ export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters 
  * @param {AbortSignal} [signal]
  */
 export async function fetchRoute(waypoints, signal) {
-  if (!Array.isArray(waypoints) || waypoints.length < 2) return null;
+  if (!Array.isArray(waypoints) || waypoints.length < 2 || !waypoints.every(inSingapore)) return null;
   const coords = waypoints.map(([lng, lat]) => `${lng.toFixed(6)},${lat.toFixed(6)}`).join(";");
   try {
     const url = `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`;
@@ -147,6 +150,10 @@ export async function fetchRoute(waypoints, signal) {
         route.geometry.coordinates.every(p => Number.isFinite(p?.[0]) && Number.isFinite(p?.[1])) &&
         Number.isFinite(route.distance) && route.distance > 0 &&
         Number.isFinite(route.duration) && route.duration >= 0) {
+      const snappedInside = !Array.isArray(data.waypoints) ||
+        data.waypoints.every(w => !w?.location || inSingapore(w.location));
+      const pathInside = route.geometry.coordinates.every(inSingapore);
+      if (!snappedInside || !pathInside) return null;
       return {
         geometry: route.geometry,
         distanceKm: route.distance / 1000,

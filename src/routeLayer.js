@@ -2,6 +2,12 @@
 // short walking connector, and draggable A / stop / B pins on MapLibre.
 
 import { circlePolygon } from "./routing.js";
+import { outsideSingaporeMaskFeature, singaporeBorderFeature } from "./border.js";
+
+const BORDER_MASK_SOURCE_ID = "sg-border-mask";
+const BORDER_MASK_FILL_ID = "sg-border-mask-fill";
+const BORDER_LINE_SOURCE_ID = "sg-border-line";
+const BORDER_LINE_ID = "sg-border-line-stroke";
 
 const ROUTE_SOURCE_ID = "booking-route";
 const CASING_ID = "booking-route-casing";
@@ -23,6 +29,9 @@ const COLORS = {
     circleFill: "#1b7a4a",
     circleLine: "#15633c",
     walk: "#0f766e",
+    outsideMask: "#0c2128",
+    outsideOpacity: 0.13,
+    borderLine: "#006c5b",
   },
   night: {
     casing: "#0b1c15",
@@ -30,6 +39,9 @@ const COLORS = {
     circleFill: "#4ec483",
     circleLine: "#7bf0b1",
     walk: "#5eead4",
+    outsideMask: "#060b10",
+    outsideOpacity: 0.42,
+    borderLine: "#6fe1bb",
   },
 };
 
@@ -52,6 +64,18 @@ export class RouteLayer {
     map.on('zoomend', () => this._spacePickupMarkers());
     const palette = this.night ? COLORS.night : COLORS.day;
 
+    if (!map.getSource(BORDER_MASK_SOURCE_ID)) {
+      map.addSource(BORDER_MASK_SOURCE_ID, {
+        type: "geojson",
+        data: outsideSingaporeMaskFeature(),
+      });
+    }
+    if (!map.getSource(BORDER_LINE_SOURCE_ID)) {
+      map.addSource(BORDER_LINE_SOURCE_ID, {
+        type: "geojson",
+        data: singaporeBorderFeature(),
+      });
+    }
     if (!map.getSource(CIRCLE_SOURCE_ID)) {
       map.addSource(CIRCLE_SOURCE_ID, {
         type: "geojson",
@@ -70,6 +94,39 @@ export class RouteLayer {
         data: this.pendingGeo ?? EMPTY_FC,
         tolerance: 0.2,
       });
+    }
+
+    // Softly dim areas outside Singapore and outline the service border.
+    if (!map.getLayer(BORDER_MASK_FILL_ID)) {
+      map.addLayer(
+        {
+          id: BORDER_MASK_FILL_ID,
+          type: "fill",
+          source: BORDER_MASK_SOURCE_ID,
+          paint: {
+            "fill-color": palette.outsideMask,
+            "fill-opacity": palette.outsideOpacity,
+          },
+        },
+        beforeLayerId
+      );
+    }
+    if (!map.getLayer(BORDER_LINE_ID)) {
+      map.addLayer(
+        {
+          id: BORDER_LINE_ID,
+          type: "line",
+          source: BORDER_LINE_SOURCE_ID,
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": palette.borderLine,
+            "line-width": ["interpolate", ["linear"], ["zoom"], 9, 1.4, 14, 2.2],
+            "line-dasharray": [4, 3],
+            "line-opacity": 0.55,
+          },
+        },
+        beforeLayerId
+      );
     }
 
     // 100 m pickup-optimization zone around Pickup (A).
@@ -176,6 +233,11 @@ export class RouteLayer {
     if (this.map.getLayer(CIRCLE_FILL_ID)) this.map.setPaintProperty(CIRCLE_FILL_ID, "fill-color", palette.circleFill);
     if (this.map.getLayer(CIRCLE_LINE_ID)) this.map.setPaintProperty(CIRCLE_LINE_ID, "line-color", palette.circleLine);
     if (this.map.getLayer(WALK_LINE_ID)) this.map.setPaintProperty(WALK_LINE_ID, "line-color", palette.walk);
+    if (this.map.getLayer(BORDER_MASK_FILL_ID)) {
+      this.map.setPaintProperty(BORDER_MASK_FILL_ID, "fill-color", palette.outsideMask);
+      this.map.setPaintProperty(BORDER_MASK_FILL_ID, "fill-opacity", palette.outsideOpacity);
+    }
+    if (this.map.getLayer(BORDER_LINE_ID)) this.map.setPaintProperty(BORDER_LINE_ID, "line-color", palette.borderLine);
   }
 
   setRoute(geometry) {
