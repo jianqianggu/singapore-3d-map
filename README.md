@@ -61,7 +61,7 @@ export const CONFIG = {
 | `src/validation.js` | Schedule, passenger and waypoint checks |
 | `src/request.js` | Network timeout and cancellation handling |
 | `src/booking.js` | 3-step clickable booking UI state machine, live Step 1 small-bus estimate, 100 m pickup-optimization workflow, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
-| `src/datetimePicker.js` | Custom quick-jump multi-month calendar (`Tomorrow`, `+1 wk`, `+1 mo`, `+2 mo`, 4 month tabs) and 15-minute departure time picker with inline surcharge tags |
+| `src/datetimePicker.js` | Custom quick-jump multi-month calendar (`Tomorrow`, `+1 wk`, `+1 mo`, `+2 mo`, 4 month tabs), compact zero-scroll `AM/PM` + `4×3` hour + 15-minute departure picker, and interactive 24-hour pricing timeline with 1-tap off-peak saver |
 | `src/config.js` | Operator WhatsApp/email settings, fleet definitions, SGD rates, and `resolveContact()` |
 | `src/geocode.js` | Singapore-bounded search via Photon (`photon.komoot.io`) with Nominatim fallback & reverse geocoding |
 | `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`), 100 m pickup-zone Table API optimizer (`findCheapestPickup`), geodesic `circlePolygon`, and `1.3×` haversine fallback |
