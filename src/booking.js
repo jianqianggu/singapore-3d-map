@@ -73,6 +73,12 @@ function makeStop(role) {
 }
 
 export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
+  const recipient = resolveContact();
+  const isDemo = !recipient.email && !recipient.whatsapp;
+  if (isDemo) {
+    sheetEl.querySelector("#booking-context").innerHTML =
+      'Singapore demo · <a class="operator-link" href="/operators/">For bus operators ↗</a>';
+  }
   const bodyEl = sheetEl.querySelector("#sheet-body");
   const stepsEl = sheetEl.querySelector("#sheet-steps");
   const collapseBtn = sheetEl.querySelector("#sheet-collapse");
@@ -93,11 +99,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     hours: 4,
     vehicleId: CONFIG.fleet[0].id,
     passengers: 10,
+    luggage: "",
+    flight: "",
     notes: "",
     route: null,
     routing: false,
     pickupOptimization: null,
-    useExactPickup: false,
+    useExactPickup: true,
     pickupZoneChecked: false,
     pickingIndex: null,
     openPicker: null,
@@ -234,13 +242,15 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
   function resetPickupOptimization() {
     state.pickupOptimization = null;
-    state.useExactPickup = false;
+    state.useExactPickup = true;
     state.pickupZoneChecked = false;
   }
 
   async function refreshRoute(shouldFit = true) {
     cancelSearch();
     invalidateRoute();
+    // A different trip can produce a different suggested pickup.
+    state.useExactPickup = true;
     routeLayer.setMarkers(state.stops, handleMarkerDrag);
 
     const pickupLngLat = state.stops[0]?.lngLat ?? null;
@@ -500,7 +510,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       returnTime: state.returnTime,
     });
 
-    const lines = [`*${CONFIG.brand} — Booking Request*`, `Mode: ${MODE_NAMES[state.mode]}`];
+    const lines = [`*${CONFIG.brand} — ${isDemo ? "Sample enquiry" : "Charter enquiry"}*`, `Mode: ${MODE_NAMES[state.mode]}`];
     state.stops.forEach((stop, index) => {
       if (!stop.lngLat && stop.role === "dropoff" && state.mode === "disposal") return;
       if (!stop.lngLat && stop.role === "stop") return;
@@ -514,7 +524,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       const opt = state.pickupOptimization;
       const optCoords = ` (${opt.optimizedLngLat[1].toFixed(5)}, ${opt.optimizedLngLat[0].toFixed(5)})`;
       lines.push(
-        `Adjusted bus pickup (~${opt.walkMeters} m / ${opt.walkMin} min walk): ${opt.optimizedLabel}${optCoords}`
+        `Alternative pickup requested, subject to approval (~${opt.walkMeters} m): ${opt.optimizedLabel}${optCoords}`
       );
     }
 
@@ -538,6 +548,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     }
     lines.push(`Bus: ${fare.vehicle.name} (up to ${fare.vehicle.seats} pax)`);
     lines.push(`Passengers: ${state.passengers || "-"}`);
+    if (state.luggage.trim()) lines.push(`Luggage: ${state.luggage.trim()}`);
+    if (state.flight.trim()) lines.push(`Flight: ${state.flight.trim()}`);
     if (state.notes.trim()) lines.push(`Notes: ${state.notes.trim()}`);
     lines.push(`Estimated fare: ${fare.symbol}${fare.total} ${fare.currency} (subject to operator confirmation)`);
     return lines.join("\n");
@@ -545,7 +557,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
   function renderStepsHeader() {
     const canAdvance = canProceedToEstimate();
-    const labels = ["Route & Mode", "Bus & Price", "Confirm"];
+    const labels = ["Route & Mode", "Bus & Price", "Review"];
     stepsEl.innerHTML = labels
       .map((label, idx) => {
         const num = idx + 1;
@@ -581,13 +593,15 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         : `avoids a <strong>${opt.savedMeters >= 1000 ? `${opt.savedKm.toFixed(1)} km` : `${opt.savedMeters} m`}</strong> detour`;
 
     if (state.useExactPickup) {
+      if (compact) return "";
       return `
         <div class="pickup-opt pickup-opt--muted">
           <div class="pickup-opt-body">
-            Using exact pin. A short ~${opt.walkMeters} m (${opt.walkMin} min) walk to <strong>${esc(opt.optimizedLabel)}</strong> ${benefit}.
+            Using your pin. A nearby alternative at <strong>${esc(opt.optimizedLabel)}</strong> (~${opt.walkMeters} m away) ${benefit}. The operator must approve the pickup.
           </div>
           <div class="pickup-opt-actions">
-            <button type="button" class="text-btn" data-action="toggle-pickup-opt">Use closer spot</button>
+            <button type="button" class="text-btn" data-action="zoom-pickup-zone">Zoom in</button>
+            <button type="button" class="text-btn" data-action="toggle-pickup-opt">Try alternative</button>
           </div>
         </div>
       `;
@@ -596,7 +610,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     return `
       <div class="pickup-opt ${compact ? "pickup-opt--compact" : ""}">
         <div class="pickup-opt-head">
-          <strong>Closer pickup · ~${opt.walkMeters} m (${opt.walkMin} min walk)</strong>
+          <strong>Alternative pickup · ~${opt.walkMeters} m away</strong>
           ${
             compact
               ? ""
@@ -604,7 +618,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           }
         </div>
         <div class="pickup-opt-body">
-          We'll pick you up at <strong>${esc(opt.optimizedLabel)}</strong> instead — ${benefit}.
+          Requested <strong>${esc(opt.optimizedLabel)}</strong> instead. This ${benefit}. Subject to operator approval.
         </div>
         ${
           compact
@@ -953,6 +967,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       <div class="stop-toolbar">
         <button type="button" class="text-btn" id="swap-stops">⇅ Swap A &amp; B</button>
+        ${isDemo && !state.stops.some(stop => stop.lngLat || stop.label) && state.mode === "oneway" ?
+          '<button type="button" class="text-btn" id="sample-trip">Try a sample trip →</button>' : ""}
         ${
           state.mode === "multistop" && extraCount < 4
             ? `<button type="button" class="text-btn" id="add-stop">+ Add stop</button>`
@@ -1071,6 +1087,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       if (index === 0) ++locating;
       state.statusMsg = "";
       stop.label = input.value;
+      const example = bodyEl.querySelector("#sample-trip");
+      if (example) example.hidden = state.stops.some(s => s.label || s.lngLat);
       if (state.pickingIndex !== null) {
         state.pickingIndex = null;
         map.getCanvas().style.cursor = "";
@@ -1100,6 +1118,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function attachStep1Listeners() {
+    bodyEl.querySelector("#sample-trip")?.addEventListener("click", loadExample);
     bodyEl.querySelectorAll(".mode-btn").forEach((btn) => {
       btn.addEventListener("click", () => setMode(btn.dataset.mode));
     });
@@ -1397,7 +1416,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           <span>Estimated Total (${selected.fare.currency})</span>
           <strong>${selected.fare.symbol}${selected.fare.total}</strong>
         </div>
-        <p class="fare-note">Estimated fare — final quote confirmed on handoff.</p>
+        <p class="fare-note">The operator checks availability and confirms the final price.</p>
       </div>
 
       <div class="field-grid">
@@ -1407,13 +1426,24 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         </label>
         <label class="field">
           <span>Notes (optional)</span>
-          <input type="text" id="notes-input" maxlength="500" value="${esc(state.notes)}" placeholder="e.g. flight no, luggage">
+          <input type="text" id="notes-input" maxlength="500" value="${esc(state.notes)}" placeholder="e.g. child seats">
         </label>
       </div>
+      <details class="trip-extras" ${state.luggage || state.flight ? "open" : ""}>
+        <summary>Luggage &amp; flight details (optional)</summary>
+        <div class="field-grid">
+          <label class="field"><span>Luggage</span>
+            <input id="luggage" maxlength="60" placeholder="e.g. 8 large bags" value="${esc(state.luggage)}">
+          </label>
+          <label class="field"><span>Flight number</span>
+            <input id="flight" maxlength="18" placeholder="e.g. SQ 123" value="${esc(state.flight)}">
+          </label>
+        </div>
+      </details>
       <p id="pax-warning" class="status-msg" role="alert" ${warning ? "" : "hidden"}>${esc(warning)}</p>
       ${state.routing || state.statusMsg ? `<p class="status-msg" role="status">${esc(state.routing ? "Calculating route…" : state.statusMsg)}</p>` : ""}
       <button type="button" class="primary-btn" id="to-step-3" ${canConfirm() ? "" : "disabled"}>
-        ${state.routing ? "Calculating route…" : `Confirm Booking (${selected.fare.symbol}${selected.fare.total}) →`}
+        ${state.routing ? "Calculating route…" : `Review request (${selected.fare.symbol}${selected.fare.total}) →`}
       </button>
     `;
 
@@ -1443,6 +1473,9 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     bodyEl.querySelector("#notes-input")?.addEventListener("input", (e) => {
       state.notes = e.target.value;
     });
+    for (const key of ["luggage", "flight"]) {
+      bodyEl.querySelector("#" + key).addEventListener("input", (e) => { state[key] = e.target.value; });
+    }
 
     bodyEl.querySelector("#to-step-3")?.addEventListener("click", () => {
       if (!canConfirm()) { render(); return; }
@@ -1500,21 +1533,26 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         ${state.mode === "disposal" ? `<p class="confirm-meta">Duration: ${state.hours} hours</p>` : ""}
         ${state.route ? `<p class="confirm-meta">Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
         <p class="confirm-meta">Passengers: ${state.passengers}${state.notes.trim() ? ` · ${esc(state.notes.trim())}` : ""}</p>
+        ${state.luggage.trim() ? `<p class="confirm-meta">Luggage: ${esc(state.luggage.trim())}</p>` : ""}
+        ${state.flight.trim() ? `<p class="confirm-meta">Flight: ${esc(state.flight.trim())}</p>` : ""}
       </div>
 
+      <p class="enquiry-note">${isDemo
+        ? 'Demo only. Nothing has been sent or reserved. Copy the sample to see what a dispatcher receives.'
+        : 'Send your request for review. A booking requires confirmation from the operator.'}</p>
       <div class="handoff-actions">
         ${
           waHref
-            ? `<a class="handoff-btn handoff-btn--wa" href="${esc(waHref)}" target="_blank" rel="noopener">Confirm via WhatsApp</a>`
+            ? `<a class="handoff-btn handoff-btn--wa" href="${esc(waHref)}" target="_blank" rel="noopener">Request via WhatsApp</a>`
             : ""
         }
         ${
           mailHref
-            ? `<a class="handoff-btn handoff-btn--email" href="${esc(mailHref)}">Confirm via Email</a>`
+            ? `<a class="handoff-btn handoff-btn--email" href="${esc(mailHref)}">Request via email</a>`
             : ""
         }
         <button type="button" class="secondary-btn" id="copy-summary">
-          ${state.copied ? "Copied booking summary!" : "Copy Booking Summary"}
+          ${state.copied ? "Request copied" : "Copy request"}
         </button>
       </div>
 
@@ -1522,7 +1560,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       <div class="step3-footer">
         <button type="button" class="text-btn" id="back-step-2">← Back</button>
-        <button type="button" class="text-btn" id="new-booking">New booking</button>
+        <button type="button" class="text-btn" id="new-booking">New request</button>
       </div>
     `;
 
@@ -1560,7 +1598,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     todayIso = defaultDateStr(0);
     if (state.step > 1 && scheduleError(state)) state.step = 1;
     if (state.step === 3 && !canConfirm()) state.step = 2;
-    if (state.step !== 3) manualCopy = false;
+    if (state.step !== 3) {
+      manualCopy = false;
+      state.copied = false;
+    }
     const sameStep = lastStep === state.step;
     const active = document.activeElement;
     const focus = sameStep && bodyEl.contains(active) && active.matches("input") ? active : null;
@@ -1581,5 +1622,19 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     }
   }
 
-  render();
+  function loadExample() {
+    // Only fixed public places. Links cannot supply addresses, rates or contacts.
+    cancelInteractions();
+    Object.assign(state, initialState(), {
+      time: "14:00",
+      stops: [
+        { ...makeStop("pickup"), label: "Suntec Convention Centre", lngLat: [103.8571, 1.2936] },
+        { ...makeStop("dropoff"), label: "Gardens by the Bay", lngLat: [103.8637, 1.2816] },
+      ],
+    });
+    refreshRoute();
+  }
+
+  if (isDemo && new URLSearchParams(location.search).get("example") === "outing") loadExample();
+  else render();
 }

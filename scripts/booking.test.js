@@ -70,6 +70,17 @@ test("network deadlines trigger fallback while obsolete lookups stay cancelled",
   await assert.rejects(fetchJSON("test",undefined,5), /timed out/);
 });
 
+test("operator rate trials leave public prices alone", () => {
+  const trip = { mode: "oneway", vehicleId: "midibus23", distanceKm: 10, pickupTime: "14:00" };
+  const regular = estimateFare(trip);
+  assert.equal(regular.total, 95);
+  const preview = [{ ...regular.vehicle, base: 80, perKm: 2.5 }];
+  assert.equal(estimateFare(trip, preview).total, 105);
+  assert.equal(estimateFare({ ...trip, pickupTime: "08:00" }, preview).total, 120);
+  assert.equal(estimateFare({ ...trip, pickupTime: "23:00" }, preview).total, 130);
+  assert.equal(estimateFare(trip).total, 95);
+});
+
 test("a URL cannot redirect a booking to a different operator", () => {
   const original = resolveContact();
   globalThis.location = {search:"?wa=12345678&email=example@example.org"};

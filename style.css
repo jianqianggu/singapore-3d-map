@@ -221,6 +221,10 @@ button:disabled { cursor: default; }
 .sheet-head { gap: 12px; }
 .sheet-head h1 { font-size: 22px; font-weight: 750; letter-spacing: -.65px; line-height: 1.2; }
 .sheet-head p { font-size: 13px; margin-top: 2px; color: var(--muted); }
+.operator-link { color: var(--accent); font-weight: 650; text-underline-offset: 3px; }
+.trip-extras summary { font-size: 13px; font-weight: 650; color: var(--accent); padding-block: 5px; }
+.trip-extras .field-grid { margin-top: 7px; }
+.enquiry-note { padding: 11px 13px; border-radius: 12px; background: var(--tint); font-size: 13px; }
 .collapse-btn {
   margin-left: auto;
   flex: none;

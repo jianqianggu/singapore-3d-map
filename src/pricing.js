@@ -33,6 +33,7 @@ export function classifyDepartureTime(timeStr) {
 
 /**
  * Estimate charter price in SGD.
+ * A caller may supply its own fleet for a rate preview without changing the public configuration.
  * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string, pickupTime?: string, returnTime?: string }} params
  */
 export function estimateFare({
@@ -43,8 +44,8 @@ export function estimateFare({
   vehicleId = "minibus13",
   pickupTime = "",
   returnTime = "",
-}) {
-  const vehicle = CONFIG.fleet.find((v) => v.id === vehicleId) ?? CONFIG.fleet[0];
+}, fleet = CONFIG.fleet) {
+  const vehicle = fleet.find((v) => v.id === vehicleId) ?? CONFIG.fleet[0];
   const sym = CONFIG.currencySymbol;
   const km = Math.max(0, Number(distanceKm) || 0);
   const extraStops = Math.max(0, Math.floor(Number(stopCount) || 0));
