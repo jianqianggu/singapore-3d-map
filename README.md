@@ -26,7 +26,6 @@ export const CONFIG = {
   email: "bookings@offline.sg",  // Booking email; "" hides Email button
   currency: "SGD",
   currencySymbol: "S$",
-  longTrip: { overKm: 30, fee: 20 },
   timing: {
     peakSurcharge: 15,      // 07:00–09:29 and 17:00–19:59
     midnightSurcharge: 25,  // 23:00–06:59
@@ -43,10 +42,9 @@ export const CONFIG = {
 
 These are editable examples for the Singapore charter demo. Confirm each operator’s actual rates before using them for a quote.
 
-- **One-way and multi-stop** use one-hour blocks. Round the estimated route time up, with a one-hour minimum. Each extra stop has a separate fee.
-- **Return** prices each transfer separately using the same route estimate in each direction. The gap between pickups is excluded.
-- **Hourly hire** starts at one hour. A selected duration must cover the estimated driving time if a destination is set.
-- **Long trips** add a flat S$20 once per leg over 30 km, comparing the distance shown to one decimal place. Set `longTrip.fee` to zero to disable this example. No destination means no distance fee in the preview.
+- **One-way and multi-stop** use exactly one hour at the selected bus rate, regardless of distance or driving time. Extra stops retain their own fee.
+- **Return** counts as two trips, one hour each way.
+- **Hourly hire** uses the number of hours selected by the passenger.
 - **Departure-time bands:** Peak (`07:00–09:30` & `17:00–20:00`: `+S$15`), Late-night (`23:00–07:00`: `+S$25`), Off-peak (`S$0`). A live notice on Step 1 warns users when departure timing affects the fare, and the clickable 3-step header lets them jump directly between completed steps.
 
 ### URL Parameters

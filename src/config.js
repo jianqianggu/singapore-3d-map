@@ -9,8 +9,6 @@ export const CONFIG = {
   email: "",
   currency: "SGD",
   currencySymbol: "S$",
-  // Illustrative rates. Set the flat fee to zero to disable it.
-  longTrip: { overKm: 30, fee: 20 },
   timing: {
     peakSurcharge: 15,      // 07:00–09:29 and 17:00–19:59
     midnightSurcharge: 25,  // 23:00–06:59

@@ -1,5 +1,5 @@
-import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js?v=blocks";
-import { CONFIG, resolveContact } from "./config.js?v=blocks";
+import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js?v=one-hour";
+import { CONFIG, resolveContact } from "./config.js?v=one-hour";
 import {
   addDays,
   describeTimingRate,
@@ -14,10 +14,10 @@ import {
   WHEEL_HOURS,
   WHEEL_MINUTES,
   WHEEL_PERIODS,
-} from "./datetimePicker.js?v=blocks";
+} from "./datetimePicker.js?v=one-hour";
 import { inSingapore, reverseGeocode, reverseGeocodeRoad, searchPlaces } from "./geocode.js";
-import { estimateFare } from "./pricing.js?v=blocks";
-import { fetchRoute, findCheapestPickup } from "./routing.js?v=blocks";
+import { estimateFare } from "./pricing.js?v=one-hour";
+import { fetchRoute, findCheapestPickup } from "./routing.js?v=one-hour";
 
 const MODES = [
   { id: "oneway", label: "One-way" },
@@ -220,8 +220,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   function fareFor(vehicleId = state.vehicleId) {
     return estimateFare({
       mode: state.mode,
-      distanceKm: state.route?.distanceKm ?? 0,
-      durationMin: state.route?.durationMin ?? 0,
       hours: state.hours,
       stopCount: activeExtraStopsCount(),
       vehicleId,
@@ -233,8 +231,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   function billingSummary(fare) {
     const unit = fare.blocksPerLeg === 1 ? "hour" : "hours";
     const legs = fare.legs === 2 ? " each way" : "";
-    const fee = fare.distanceFee ? ` · +${fare.symbol}${fare.distanceFee} long trip` : "";
-    return `${fare.blocksPerLeg} ${unit}${legs} at ${fare.symbol}${fare.vehicle.perHour}/h${fee}`;
+    return `${fare.blocksPerLeg} ${unit}${legs} at ${fare.symbol}${fare.vehicle.perHour}/h`;
   }
 
   function resetPickupOptimization() {
@@ -692,8 +689,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       const route = state.route;
       const approx = route.fallback ? "Approx. " : "";
       estSub = `${approx}${route.distanceKm.toFixed(1)} km · ~${route.durationMin} min · ${estSub}`;
-    } else if (CONFIG.longTrip.fee) {
-      estSub += ` · +${sym}${CONFIG.longTrip.fee} over ${CONFIG.longTrip.overKm} km per leg`;
     }
     return { smallFare, estTitle, estSub, estPrice };
   }
@@ -1355,7 +1350,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           <span>Estimated Total (${selected.fare.currency})</span>
           <strong>${selected.fare.symbol}${selected.fare.total}</strong>
         </div>
-        <p class="fare-note">Time rounds up to whole hours per leg.${CONFIG.longTrip.fee ? ` Add ${sym}${CONFIG.longTrip.fee} once per leg over ${CONFIG.longTrip.overKm} km.` : ""} The operator confirms price and availability.</p>
+        <p class="fare-note">${state.mode === "disposal" ? "Hourly hire uses the hours you select." : state.mode === "twoway" ? "One hour each way." : "One trip is billed as one hour."} The operator confirms price and availability.</p>
       </div>
 
       <div class="field-grid">

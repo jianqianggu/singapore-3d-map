@@ -40,7 +40,7 @@ function fallbackRoute(waypoints) {
     straightKm += haversineKm(waypoints[i - 1], waypoints[i]);
   }
   const distanceKm = Math.max(straightKm * 1.3, 0.5);
-  const durationMin = Math.max(Math.ceil((distanceKm / 38) * 60), 3);
+  const durationMin = Math.max(Math.round((distanceKm / 38) * 60), 3);
   return {
     geometry: { type: "LineString", coordinates: waypoints },
     distanceKm,
@@ -51,7 +51,7 @@ function fallbackRoute(waypoints) {
 
 /**
  * Sample road-snapped points within `radiusMeters` of `pickupLngLat` in a single OSRM Table call
- * to find a shorter driving route from a nearby pickup spot (e.g. avoiding a one-way loop or divided-road U-turn).
+ * to find a shorter/cheaper pickup spot (e.g. avoiding a one-way loop or divided-road U-turn).
  * Returns null if the user's exact pin is already optimal or the service is unavailable.
  * @param {[number, number]} pickupLngLat
  * @param {[number, number]} nextLngLat
@@ -157,7 +157,7 @@ export async function fetchRoute(waypoints, signal) {
       return {
         geometry: route.geometry,
         distanceKm: route.distance / 1000,
-        durationMin: Math.max(Math.ceil(route.duration / 60), 2),
+        durationMin: Math.max(Math.round(route.duration / 60), 2),
         fallback: false,
       };
     }
