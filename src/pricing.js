@@ -1,7 +1,7 @@
 // Pure SGD charter fare estimator across all 4 trip modes and 3 fleet tiers,
 // including departure-time pricing bands (off-peak, peak, and late-night).
 
-import { CONFIG } from "./config.js";
+import { CONFIG } from "./config.js?v=blocks";
 
 /**
  * Classify a "HH:MM" 24-hour departure time into a pricing band.
@@ -32,68 +32,47 @@ export function classifyDepartureTime(timeStr) {
 }
 
 /**
- * Estimate charter price in SGD.
- * A caller may supply its own fleet for a rate preview without changing the public configuration.
- * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string, pickupTime?: string, returnTime?: string }} params
+ * Transfers use the estimated trip time. Hourly hire reserves the requested
+ * time or, if longer, the route time. Return transfers are separate jobs.
+ * A preview can override the rates without changing the public fleet.
  */
 export function estimateFare({
   mode,
+  durationMin = 0,
   distanceKm = 0,
-  hours = 3,
+  hours = 1,
   stopCount = 0,
   vehicleId = "minibus13",
   pickupTime = "",
   returnTime = "",
+  longTrip = CONFIG.longTrip,
 }, fleet = CONFIG.fleet) {
-  const vehicle = fleet.find((v) => v.id === vehicleId) ?? CONFIG.fleet[0];
+  const vehicle = fleet.find(v => v.id === vehicleId) ?? fleet[0];
   const sym = CONFIG.currencySymbol;
-  const km = Math.max(0, Number(distanceKm) || 0);
+  const requested = mode === "disposal" ? Number(hours) || 1 : 1;
+  const blocksPerLeg = Math.ceil(Math.max(1, requested, (Number(durationMin) || 0) / 60));
+  const legs = mode === "twoway" ? 2 : 1;
+  // Compare the distance at the same precision shown to the passenger.
+  const km = Number(Math.max(0, Number(distanceKm) || 0).toFixed(1));
+  const distanceFee = km > longTrip.overKm ? longTrip.fee * legs : 0;
   const extraStops = Math.max(0, Math.floor(Number(stopCount) || 0));
   const items = [];
-
-  if (mode === "disposal") {
-    const billableHours = Math.max(Math.round(Number(hours) || vehicle.minHours), vehicle.minHours);
+  const rate = `${blocksPerLeg} h × ${sym}${vehicle.perHour}`;
+  const legNames = legs === 2 ? ["Outbound", "Return"] : [mode === "disposal" ? "Hourly hire" : "Trip"];
+  for (const label of legNames) {
+    items.push({ label: `${label} (${rate})`, amount: blocksPerLeg * vehicle.perHour });
+  }
+  if (distanceFee) {
     items.push({
-      label: `Hourly charter (${billableHours}h × ${sym}${vehicle.perHour})`,
-      amount: Math.round(billableHours * vehicle.perHour),
+      label: `Over ${longTrip.overKm} km${legs === 2 ? " × 2 legs" : ""}`,
+      amount: distanceFee,
     });
-    if (extraStops > 0) {
-      items.push({
-        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-        amount: Math.round(extraStops * vehicle.extraStop),
-      });
-    }
-  } else if (mode === "twoway") {
-    const legAmount = Math.round(vehicle.base + km * vehicle.perKm);
+  }
+  if (extraStops > 0) {
     items.push({
-      label: `Outbound transfer (${km.toFixed(1)} km)`,
-      amount: legAmount,
+      label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
+      amount: extraStops * vehicle.extraStop,
     });
-    items.push({
-      label: `Return transfer (${km.toFixed(1)} km)`,
-      amount: legAmount,
-    });
-    if (extraStops > 0) {
-      items.push({
-        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-        amount: Math.round(extraStops * vehicle.extraStop),
-      });
-    }
-  } else {
-    items.push({
-      label: "Base charter fee",
-      amount: Math.round(vehicle.base),
-    });
-    items.push({
-      label: `Distance (${km.toFixed(1)} km × ${sym}${vehicle.perKm.toFixed(2)})`,
-      amount: Math.round(km * vehicle.perKm),
-    });
-    if (extraStops > 0) {
-      items.push({
-        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-        amount: Math.round(extraStops * vehicle.extraStop),
-      });
-    }
   }
 
   const pickupTiming = classifyDepartureTime(pickupTime);
@@ -128,6 +107,9 @@ export function estimateFare({
   const total = items.reduce((sum, item) => sum + item.amount, 0);
   return {
     total,
+    blocksPerLeg,
+    legs,
+    distanceFee,
     currency: CONFIG.currency,
     symbol: sym,
     items,

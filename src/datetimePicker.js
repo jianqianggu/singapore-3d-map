@@ -1,8 +1,8 @@
 // Custom mobile-friendly date picker (quick month jumps + calendar) and
 // scrollable 3-column clock wheel (Hour : 15-min : AM/PM) with post-selection rate display.
 
-import { CONFIG } from "./config.js";
-import { classifyDepartureTime } from "./pricing.js";
+import { CONFIG } from "./config.js?v=blocks";
+import { classifyDepartureTime } from "./pricing.js?v=blocks";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_LONG = [

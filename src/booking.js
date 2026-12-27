@@ -1,5 +1,5 @@
-import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js";
-import { CONFIG, resolveContact } from "./config.js";
+import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js?v=blocks";
+import { CONFIG, resolveContact } from "./config.js?v=blocks";
 import {
   addDays,
   describeTimingRate,
@@ -14,10 +14,10 @@ import {
   WHEEL_HOURS,
   WHEEL_MINUTES,
   WHEEL_PERIODS,
-} from "./datetimePicker.js";
+} from "./datetimePicker.js?v=blocks";
 import { inSingapore, reverseGeocode, reverseGeocodeRoad, searchPlaces } from "./geocode.js";
-import { estimateFare } from "./pricing.js";
-import { fetchRoute, findCheapestPickup } from "./routing.js";
+import { estimateFare } from "./pricing.js?v=blocks";
+import { fetchRoute, findCheapestPickup } from "./routing.js?v=blocks";
 
 const MODES = [
   { id: "oneway", label: "One-way" },
@@ -96,7 +96,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     time: "09:00",
     returnDate: defaultDateStr(1),
     returnTime: "18:00",
-    hours: 4,
+    hours: 1,
     vehicleId: CONFIG.fleet[0].id,
     passengers: 10,
     luggage: "",
@@ -106,7 +106,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     routing: false,
     pickupOptimization: null,
     useExactPickup: true,
-    pickupZoneChecked: false,
     pickingIndex: null,
     openPicker: null,
     calView: null,
@@ -214,36 +213,33 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     state.copied = false;
     state.route = null;
     state.pickupOptimization = null;
-    state.pickupZoneChecked = false;
     routeLayer.setRoute(null);
   }
 
-  function computePickupSavings(vehicleId) {
-    const opt = state.pickupOptimization;
-    if (!opt || !state.route || state.mode === "disposal") return 0;
-    const optKm = state.useExactPickup
-      ? Math.max(0.1, state.route.distanceKm - opt.savedKm)
-      : state.route.distanceKm;
-    const origKm = state.useExactPickup
-      ? state.route.distanceKm
-      : state.route.distanceKm + opt.savedKm;
-    const common = {
+  // Use exactly the same inputs for every preview, bus card and handoff.
+  function fareFor(vehicleId = state.vehicleId) {
+    return estimateFare({
       mode: state.mode,
+      distanceKm: state.route?.distanceKm ?? 0,
+      durationMin: state.route?.durationMin ?? 0,
       hours: state.hours,
       stopCount: activeExtraStopsCount(),
       vehicleId,
       pickupTime: state.time,
       returnTime: state.returnTime,
-    };
-    const origTotal = estimateFare({ ...common, distanceKm: origKm }).total;
-    const optTotal = estimateFare({ ...common, distanceKm: optKm }).total;
-    return Math.max(0, origTotal - optTotal);
+    });
+  }
+
+  function billingSummary(fare) {
+    const unit = fare.blocksPerLeg === 1 ? "hour" : "hours";
+    const legs = fare.legs === 2 ? " each way" : "";
+    const fee = fare.distanceFee ? ` · +${fare.symbol}${fare.distanceFee} long trip` : "";
+    return `${fare.blocksPerLeg} ${unit}${legs} at ${fare.symbol}${fare.vehicle.perHour}/h${fee}`;
   }
 
   function resetPickupOptimization() {
     state.pickupOptimization = null;
     state.useExactPickup = true;
-    state.pickupZoneChecked = false;
   }
 
   async function refreshRoute(shouldFit = true) {
@@ -266,7 +262,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const signal = routeAbort.signal;
     const token = routeToken;
     state.routing = true;
-    state.pickupZoneChecked = false;
     routeLayer.setPickupZone(pickupLngLat, { radiusMeters: 100 });
     render();
 
@@ -276,7 +271,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         opt = await findCheapestPickup(pickupLngLat, waypoints[1], 100, signal);
         if (token !== routeToken) return;
       }
-      state.pickupZoneChecked = Boolean(pickupLngLat && state.mode !== "disposal");
       state.pickupOptimization = opt
         ? {
             ...opt,
@@ -500,15 +494,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function formatSummary() {
-    const fare = estimateFare({
-      mode: state.mode,
-      distanceKm: state.route?.distanceKm ?? 0,
-      hours: state.hours,
-      stopCount: activeExtraStopsCount(),
-      vehicleId: state.vehicleId,
-      pickupTime: state.time,
-      returnTime: state.returnTime,
-    });
+    const fare = fareFor();
 
     const lines = [`*${CONFIG.brand} — ${isDemo ? "Sample enquiry" : "Charter enquiry"}*`, `Mode: ${MODE_NAMES[state.mode]}`];
     state.stops.forEach((stop, index) => {
@@ -540,7 +526,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           : fare.returnTiming.shortLabel;
       lines.push(`Return time: ${formatDisplayDate(state.returnDate)} ${formatDisplayTime(state.returnTime)} (${returnBand})`);
     } else if (state.mode === "disposal") {
-      lines.push(`Charter duration: ${state.hours} hours`);
+      lines.push(`Charter duration: ${state.hours} h`);
     }
 
     if (state.route) {
@@ -551,6 +537,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     if (state.luggage.trim()) lines.push(`Luggage: ${state.luggage.trim()}`);
     if (state.flight.trim()) lines.push(`Flight: ${state.flight.trim()}`);
     if (state.notes.trim()) lines.push(`Notes: ${state.notes.trim()}`);
+    lines.push(`Billed time: ${billingSummary(fare)}`);
     lines.push(`Estimated fare: ${fare.symbol}${fare.total} ${fare.currency} (subject to operator confirmation)`);
     return lines.join("\n");
   }
@@ -582,15 +569,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
   }
 
-  function buildPickupOptMarkup(vehicleId, compact = false) {
+  function buildPickupOptMarkup(compact = false) {
     const opt = state.pickupOptimization;
     if (!opt || state.mode === "disposal") return "";
-    const sym = CONFIG.currencySymbol;
-    const savedDollars = computePickupSavings(vehicleId);
-    const benefit =
-      savedDollars > 0
-        ? `saves <strong>${sym}${savedDollars}</strong> (${opt.savedKm.toFixed(1)} km shorter)`
-        : `avoids a <strong>${opt.savedMeters >= 1000 ? `${opt.savedKm.toFixed(1)} km` : `${opt.savedMeters} m`}</strong> detour`;
+    const benefit = `avoids a <strong>${opt.savedMeters >= 1000 ? `${opt.savedKm.toFixed(1)} km` : `${opt.savedMeters} m`}</strong> detour`;
 
     if (state.useExactPickup) {
       if (compact) return "";
@@ -692,63 +674,32 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     });
   }
 
-  function computeStep1Estimate(extraCount) {
+  function computeStep1Estimate() {
     const smallBus = CONFIG.fleet[0];
-    const smallFare = estimateFare({
-      mode: state.mode,
-      distanceKm: state.route?.distanceKm ?? 0,
-      hours: state.hours,
-      stopCount: extraCount > 0 ? activeExtraStopsCount() : 0,
-      vehicleId: smallBus.id,
-      pickupTime: state.time,
-      returnTime: state.returnTime,
-    });
-
-    const totalTimingSurcharge =
-      smallFare.pickupTiming.surcharge + (smallFare.returnTiming?.surcharge ?? 0);
+    const smallFare = fareFor(smallBus.id);
+    const timing = smallFare.pickupTiming.surcharge + (smallFare.returnTiming?.surcharge ?? 0);
     const sym = smallFare.symbol;
-    const timingNote =
-      totalTimingSurcharge > 0
-        ? state.mode === "twoway" && smallFare.returnTiming
-          ? `incl. +${sym}${totalTimingSurcharge} timing`
-          : `incl. +${sym}${totalTimingSurcharge} ${smallFare.pickupTiming.shortLabel.toLowerCase()}`
-        : "";
-
-    let estTitle = `${smallBus.name} (from)`;
-    let estSub = timingNote
-      ? `Base ${sym}${smallBus.base} · ${timingNote} · +${sym}${smallBus.perKm.toFixed(2)}/km`
-      : `Base ${sym}${smallBus.base} · +${sym}${smallBus.perKm.toFixed(2)}/km once A & B set`;
-    let estPrice = `${sym}${smallFare.total}+`;
-
+    const timingNote = timing ? ` · +${sym}${timing} timing` : "";
+    const hasEstimate = state.route || state.mode === "disposal";
+    let estTitle = `${smallBus.name} (${hasEstimate ? "est." : "from"})`;
+    let estSub = billingSummary(smallFare) + timingNote;
+    let estPrice = `${sym}${smallFare.total}${hasEstimate ? "" : "+"}`;
     if (state.routing) {
-      estTitle = "Calculating route & 100 m pickup…";
-      estSub = `${smallBus.name} · finding cheapest spot in 100 m`;
+      estTitle = "Calculating route…";
+      estSub = "Checking journey time and distance";
       estPrice = "…";
-    } else if (state.mode === "disposal") {
-      estTitle = `${smallBus.name} (est.)`;
-      estSub = timingNote ? `${state.hours} hrs · ${timingNote}` : `${state.hours} hrs · standard rate`;
-      estPrice = `${sym}${smallFare.total}`;
     } else if (state.route) {
-      const approx = state.route.fallback ? " (est.)" : "";
-      const multiplier = state.mode === "twoway" ? " each way" : "";
-      const zoneNote =
-        state.pickupOptimization && !state.useExactPickup
-          ? " · closer pickup"
-          : state.pickupZoneChecked
-            ? " · 100 m zone checked"
-            : "";
-      const ratePart = timingNote ? ` · ${timingNote}` : "";
-      estTitle = `${smallBus.name} (est.)`;
-      estSub = `${state.route.distanceKm.toFixed(1)} km${multiplier} · ~${state.route.durationMin} min${approx}${ratePart}${zoneNote}`;
-      estPrice = `${sym}${smallFare.total}`;
+      const route = state.route;
+      const approx = route.fallback ? "Approx. " : "";
+      estSub = `${approx}${route.distanceKm.toFixed(1)} km · ~${route.durationMin} min · ${estSub}`;
+    } else if (CONFIG.longTrip.fee) {
+      estSub += ` · +${sym}${CONFIG.longTrip.fee} over ${CONFIG.longTrip.overKm} km per leg`;
     }
-
-    return { smallBus, smallFare, estTitle, estSub, estPrice };
+    return { smallFare, estTitle, estSub, estPrice };
   }
 
   function syncStep1TimingInPlace() {
-    const extraCount = state.stops.filter((s) => s.role === "stop").length;
-    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate(extraCount);
+    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate();
 
     for (const [pickerKey, timeVal] of [
       ["pickup-time", state.time],
@@ -931,21 +882,21 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         : state.mode === "disposal"
           ? `
             <label class="field">
-              <span>Charter duration (min 3 hrs)</span>
+              <span>Charter duration</span>
               <select id="disposal-hours">
-                ${[3, 4, 5, 6, 8, 10, 12]
-                  .map((h) => `<option value="${h}" ${state.hours === h ? "selected" : ""}>${h} hours</option>`)
+                ${Array.from({ length: 12 }, (_, i) => i + 1)
+                  .map((h) => `<option value="${h}" ${state.hours === h ? "selected" : ""}>${h} hour${h === 1 ? "" : "s"}</option>`)
                   .join("")}
               </select>
             </label>
           `
           : "";
 
-    const { smallBus, smallFare, estTitle, estSub, estPrice } = computeStep1Estimate(extraCount);
+    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate();
 
     const liveEstimate = `
       <div class="live-estimate" aria-live="polite">
-        ${vehicleIcon(smallBus.seats)}
+        ${vehicleIcon(smallFare.vehicle.seats)}
         <div class="live-estimate-main">
           <strong>${esc(estTitle)}</strong>
           <span>${esc(estSub)}</span>
@@ -997,7 +948,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       ${scheduleExtra}
 
       <p id="step1-problem" class="status-msg" role="alert" ${problem ? "" : "hidden"}>${esc(problem)}</p>
-      ${buildPickupOptMarkup(smallBus.id)}
+      ${buildPickupOptMarkup()}
       ${liveEstimate}
 
       <button type="button" class="primary-btn" id="to-step-2" ${ready ? "" : "disabled"}>
@@ -1341,19 +1292,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
   function renderStep2() {
     const distanceKm = state.route?.distanceKm ?? 0;
-    const stopCount = activeExtraStopsCount();
-    const quotes = CONFIG.fleet.map((bus) => ({
-      bus,
-      fare: estimateFare({
-        mode: state.mode,
-        distanceKm,
-        hours: state.hours,
-        stopCount,
-        vehicleId: bus.id,
-        pickupTime: state.time,
-        returnTime: state.returnTime,
-      }),
-    }));
+    const quotes = CONFIG.fleet.map(bus => ({ bus, fare: fareFor(bus.id) }));
     const selected = quotes.find((q) => q.bus.id === state.vehicleId) ?? quotes[0];
 
     const sym = selected.fare.symbol;
@@ -1368,7 +1307,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
     const routeSummary =
       state.mode === "disposal"
-        ? `${MODE_NAMES[state.mode]} · ${state.hours} hrs · ${timingLabel}`
+        ? `${MODE_NAMES[state.mode]} · ${state.hours} h · ${timingLabel}`
         : `${MODE_NAMES[state.mode]} · ${distanceKm.toFixed(1)} km${state.route?.fallback ? " (approx.)" : ""} · ${timingLabel}`;
 
     const cardsHtml = quotes
@@ -1406,7 +1345,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         <button type="button" class="text-btn" id="back-step-1">← Edit route</button>
       </div>
 
-      ${buildPickupOptMarkup(selected.bus.id)}
+      ${buildPickupOptMarkup()}
 
       <div class="bus-list">${cardsHtml}</div>
 
@@ -1416,7 +1355,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           <span>Estimated Total (${selected.fare.currency})</span>
           <strong>${selected.fare.symbol}${selected.fare.total}</strong>
         </div>
-        <p class="fare-note">The operator checks availability and confirms the final price.</p>
+        <p class="fare-note">Time rounds up to whole hours per leg.${CONFIG.longTrip.fee ? ` Add ${sym}${CONFIG.longTrip.fee} once per leg over ${CONFIG.longTrip.overKm} km.` : ""} The operator confirms price and availability.</p>
       </div>
 
       <div class="field-grid">
@@ -1488,15 +1427,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function renderStep3() {
-    const fare = estimateFare({
-      mode: state.mode,
-      distanceKm: state.route?.distanceKm ?? 0,
-      hours: state.hours,
-      stopCount: activeExtraStopsCount(),
-      vehicleId: state.vehicleId,
-      pickupTime: state.time,
-      returnTime: state.returnTime,
-    });
+    const fare = fareFor();
     const summaryText = formatSummary();
     const { whatsapp, email } = resolveContact();
 
@@ -1528,9 +1459,9 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           <div class="confirm-price">${fare.symbol}${fare.total}</div>
         </div>
         <ul class="confirm-stops">${stopsSummary}</ul>
-        ${buildPickupOptMarkup(fare.vehicle.id, true)}
+        ${buildPickupOptMarkup(true)}
         ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(formatDisplayDate(state.returnDate))} ${esc(formatDisplayTime(state.returnTime))} (${esc(retTag)})</p>` : ""}
-        ${state.mode === "disposal" ? `<p class="confirm-meta">Duration: ${state.hours} hours</p>` : ""}
+        <p class="confirm-meta">Billed time: ${esc(billingSummary(fare))}</p>
         ${state.route ? `<p class="confirm-meta">Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
         <p class="confirm-meta">Passengers: ${state.passengers}${state.notes.trim() ? ` · ${esc(state.notes.trim())}` : ""}</p>
         ${state.luggage.trim() ? `<p class="confirm-meta">Luggage: ${esc(state.luggage.trim())}</p>` : ""}

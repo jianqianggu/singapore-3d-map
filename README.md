@@ -26,23 +26,27 @@ export const CONFIG = {
   email: "bookings@offline.sg",  // Booking email; "" hides Email button
   currency: "SGD",
   currencySymbol: "S$",
+  longTrip: { overKm: 30, fee: 20 },
   timing: {
     peakSurcharge: 15,      // 07:00–09:29 and 17:00–19:59
     midnightSurcharge: 25,  // 23:00–06:59
   },
   fleet: [
-    { id: "minibus13", name: "13-Seater Minibus", seats: 13, luggage: "10 bags", base: 55,  perKm: 1.5, perHour: 65,  extraStop: 15, minHours: 3 },
-    { id: "midibus23", name: "23-Seater Midibus", seats: 23, luggage: "16 bags", base: 75,  perKm: 2.0, perHour: 85,  extraStop: 20, minHours: 3 },
-    { id: "coach45",   name: "45-Seater Coach",   seats: 45, luggage: "35 bags", base: 110, perKm: 2.8, perHour: 115, extraStop: 25, minHours: 3 },
+    { id: "minibus13", name: "13-Seater Minibus", seats: 13, luggage: "10 bags", perHour: 65,  extraStop: 15 },
+    { id: "midibus23", name: "23-Seater Midibus", seats: 23, luggage: "16 bags", perHour: 85,  extraStop: 20 },
+    { id: "coach45",   name: "45-Seater Coach",   seats: 45, luggage: "35 bags", perHour: 115, extraStop: 25 },
   ],
 };
 ```
 
 ### Pricing Formulas (`src/pricing.js`)
 
-- **One-way / Multi-stop:** `base + round(distanceKm × perKm) + extraStops × extraStop + departureSurcharge`
-- **Two-way (Return):** `2 × round(base + distanceKm × perKm) + extraStops × extraStop + departureSurcharge + returnSurcharge`
-- **Hourly Disposal:** `max(hours, minHours) × perHour + extraStops × extraStop + departureSurcharge`
+These are editable examples for the Singapore charter demo. Confirm each operator’s actual rates before using them for a quote.
+
+- **One-way and multi-stop** use one-hour blocks. Round the estimated route time up, with a one-hour minimum. Each extra stop has a separate fee.
+- **Return** prices each transfer separately using the same route estimate in each direction. The gap between pickups is excluded.
+- **Hourly hire** starts at one hour. A selected duration must cover the estimated driving time if a destination is set.
+- **Long trips** add a flat S$20 once per leg over 30 km, comparing the distance shown to one decimal place. Set `longTrip.fee` to zero to disable this example. No destination means no distance fee in the preview.
 - **Departure-time bands:** Peak (`07:00–09:30` & `17:00–20:00`: `+S$15`), Late-night (`23:00–07:00`: `+S$25`), Off-peak (`S$0`). A live notice on Step 1 warns users when departure timing affects the fare, and the clickable 3-step header lets them jump directly between completed steps.
 
 ### URL Parameters

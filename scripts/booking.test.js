@@ -42,9 +42,9 @@ test("all stops must be resolved except an empty hourly drop-off", () => {
   assert.ok(!stopsReady([a,{role:"stop"}, {...b,lngLat:points[1]}], "multistop"));
 });
 
-test("each fare adds the correct time bands, stops, and hourly minimum", () => {
+test("time bands apply per departure and extra stops remain itemised", () => {
   const base = {vehicleId:"minibus13",distanceKm:10,pickupTime:"09:00",returnTime:"23:15"};
-  for (const [mode,total] of [["oneway",85],["twoway",180],["multistop",115],["disposal",210]]) {
+  for (const [mode,total] of [["oneway",80],["twoway",170],["multistop",110],["disposal",80]]) {
     const fare = estimateFare({...base,mode,hours:1,stopCount:mode === "multistop" ? 2 : 0});
     assert.equal(fare.total,total);
     assert.equal(fare.items.reduce((sum,item)=>sum+item.amount,0),total);
@@ -70,15 +70,57 @@ test("network deadlines trigger fallback while obsolete lookups stay cancelled",
   await assert.rejects(fetchJSON("test",undefined,5), /timed out/);
 });
 
+test("all transfers round up to hourly blocks and only charge distance once over the threshold", () => {
+  for (const [durationMin,blocks] of [[1,1],[59,1],[60,1],[61,2],[120,2],[121,3]]) {
+    for (const [distanceKm,fee] of [[2,0],[30,0],[30.1,20],[75,20]]) {
+      for (const [vehicleId,rate] of [["minibus13",65],["midibus23",85],["coach45",115]]) {
+        const fare = estimateFare({ mode: "oneway", vehicleId, durationMin, distanceKm });
+        assert.equal(fare.blocksPerLeg,blocks);
+        assert.equal(fare.distanceFee,fee);
+        assert.equal(fare.total,blocks * rate + fee);
+      }
+    }
+  }
+});
+
+test("separate return legs exclude the gap, hourly hire respects both route and booked hours", () => {
+  const trip = { vehicleId:"midibus23", distanceKm:38, durationMin:65, pickupTime:"08:00", returnTime:"23:00" };
+  const fare = estimateFare({ ...trip, mode:"twoway" });
+  assert.equal(fare.total, 2 * (2 * 85 + 20) + 15 + 25);
+  assert.equal(fare.items.reduce((sum, line) => sum + line.amount, 0),fare.total);
+  assert.equal(estimateFare({ ...trip, mode:"multistop", stopCount:2 }).total,245);
+  assert.equal(estimateFare({ ...trip, mode:"disposal", hours:1 }).total,205);
+  assert.equal(estimateFare({ ...trip, mode:"disposal", hours:4 }).total,375);
+  assert.equal(estimateFare({ mode:"disposal", hours:1 }).total,65);
+});
+
 test("operator rate trials leave public prices alone", () => {
-  const trip = { mode: "oneway", vehicleId: "midibus23", distanceKm: 10, pickupTime: "14:00" };
+  const trip = { mode:"oneway", vehicleId:"midibus23", durationMin:60, distanceKm:26, pickupTime:"14:00" };
   const regular = estimateFare(trip);
-  assert.equal(regular.total, 95);
-  const preview = [{ ...regular.vehicle, base: 80, perKm: 2.5 }];
-  assert.equal(estimateFare(trip, preview).total, 105);
-  assert.equal(estimateFare({ ...trip, pickupTime: "08:00" }, preview).total, 120);
-  assert.equal(estimateFare({ ...trip, pickupTime: "23:00" }, preview).total, 130);
-  assert.equal(estimateFare(trip).total, 95);
+  const preview = [{ ...regular.vehicle, perHour: 80 }];
+  assert.equal(regular.total,85);
+  assert.equal(estimateFare({ ...trip, longTrip:{overKm:25,fee:12} },preview).total,92);
+  assert.equal(estimateFare({ ...trip, longTrip:{overKm:10,fee:0} },preview).total,80);
+  assert.equal(estimateFare({ ...trip, pickupTime:"08:00" },preview).total,95);
+  assert.equal(estimateFare(trip).total,85);
+});
+
+test("schedule validation catches overlapping transfers and short hourly hire across midnight", () => {
+  const now = "2026-12-30T00:00";
+  const trip = { date:"2026-12-31", time:"23:45", mode:"twoway", returnDate:"2027-01-01", returnTime:"00:49", route:{ durationMin:65 } };
+  assert.match(scheduleError(trip,now),/outbound/);
+  assert.equal(scheduleError({ ...trip,returnTime:"00:50" },now),"");
+  assert.match(scheduleError({ ...trip,mode:"disposal",hours:1 },now),/at least 2/);
+  assert.equal(scheduleError({ ...trip,mode:"disposal",hours:2 },now),"");
+});
+
+test("route durations round up so a partial minute over an hour is billed consistently", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({routes:[{
+    geometry:{type:"LineString",coordinates:points}, distance:26000, duration:3601
+  }]}));
+  const route = await fetchRoute(points);
+  assert.equal(route.durationMin,61);
+  assert.equal(estimateFare({mode:"oneway",...route}).blocksPerLeg,2);
 });
 
 test("a URL cannot redirect a booking to a different operator", () => {

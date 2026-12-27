@@ -9,6 +9,8 @@ export const CONFIG = {
   email: "",
   currency: "SGD",
   currencySymbol: "S$",
+  // Illustrative rates. Set the flat fee to zero to disable it.
+  longTrip: { overKm: 30, fee: 20 },
   timing: {
     peakSurcharge: 15,      // 07:00–09:29 and 17:00–19:59
     midnightSurcharge: 25,  // 23:00–06:59
@@ -20,11 +22,8 @@ export const CONFIG = {
       seats: 13,
       luggage: "10 bags",
       desc: "Toyota HiAce · Small groups & airport runs",
-      base: 55,
-      perKm: 1.5,
       perHour: 65,
       extraStop: 15,
-      minHours: 3,
     },
     {
       id: "midibus23",
@@ -32,11 +31,8 @@ export const CONFIG = {
       seats: 23,
       luggage: "16 bags",
       desc: "Mid-size coach · Corporate & family outings",
-      base: 75,
-      perKm: 2.0,
       perHour: 85,
       extraStop: 20,
-      minHours: 3,
     },
     {
       id: "coach45",
@@ -44,11 +40,8 @@ export const CONFIG = {
       seats: 45,
       luggage: "35 bags",
       desc: "Full coach · Events, schools & large groups",
-      base: 110,
-      perKm: 2.8,
       perHour: 115,
       extraStop: 25,
-      minHours: 3,
     },
   ],
 };
