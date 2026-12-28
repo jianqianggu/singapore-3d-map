@@ -1,5 +1,5 @@
-import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js?v=one-hour";
-import { CONFIG, resolveContact } from "./config.js?v=one-hour";
+import { singaporeNow, scheduleError, passengerError, stopsReady } from "./validation.js?v=distance-1";
+import { CONFIG, resolveContact } from "./config.js?v=distance-1";
 import {
   addDays,
   describeTimingRate,
@@ -14,10 +14,10 @@ import {
   WHEEL_HOURS,
   WHEEL_MINUTES,
   WHEEL_PERIODS,
-} from "./datetimePicker.js?v=one-hour";
-import { inSingapore, reverseGeocode, reverseGeocodeRoad, searchPlaces } from "./geocode.js";
-import { estimateFare } from "./pricing.js?v=one-hour";
-import { fetchRoute, findCheapestPickup } from "./routing.js?v=one-hour";
+} from "./datetimePicker.js?v=distance-1";
+import { inSingapore, reverseGeocode, reverseGeocodeRoad, searchPlaces } from "./geocode.js?v=distance-1";
+import { estimateFare } from "./pricing.js?v=distance-1";
+import { fetchRoute, findCheapestPickup } from "./routing.js?v=distance-1";
 
 const MODES = [
   { id: "oneway", label: "One-way" },
@@ -96,7 +96,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     time: "09:00",
     returnDate: defaultDateStr(1),
     returnTime: "18:00",
-    hours: 1,
+    hours: 4,
     vehicleId: CONFIG.fleet[0].id,
     passengers: 10,
     luggage: "",
@@ -220,6 +220,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   function fareFor(vehicleId = state.vehicleId) {
     return estimateFare({
       mode: state.mode,
+      distanceKm: state.route?.distanceKm ?? 0,
       hours: state.hours,
       stopCount: activeExtraStopsCount(),
       vehicleId,
@@ -229,9 +230,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function billingSummary(fare) {
-    const unit = fare.blocksPerLeg === 1 ? "hour" : "hours";
-    const legs = fare.legs === 2 ? " each way" : "";
-    return `${fare.blocksPerLeg} ${unit}${legs} at ${fare.symbol}${fare.vehicle.perHour}/h`;
+    const { vehicle, symbol } = fare;
+    if (state.mode === "disposal") return `${state.hours} h × ${symbol}${vehicle.perHour}/h`;
+    const rate = `${symbol}${vehicle.base} base + ${symbol}${vehicle.perKm.toFixed(2)}/km`;
+    return state.mode === "twoway" ? rate + " each way" : rate;
   }
 
   function resetPickupOptimization() {
@@ -534,7 +536,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     if (state.luggage.trim()) lines.push(`Luggage: ${state.luggage.trim()}`);
     if (state.flight.trim()) lines.push(`Flight: ${state.flight.trim()}`);
     if (state.notes.trim()) lines.push(`Notes: ${state.notes.trim()}`);
-    lines.push(`Billed time: ${billingSummary(fare)}`);
+    lines.push(`Rate: ${billingSummary(fare)}`);
     lines.push(`Estimated fare: ${fare.symbol}${fare.total} ${fare.currency} (subject to operator confirmation)`);
     return lines.join("\n");
   }
@@ -556,7 +558,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     stepsEl.querySelectorAll(".step-pill").forEach((btn) => {
       btn.addEventListener("click", () => {
         const num = Number(btn.dataset.step);
-        if (num === state.step || (num > 1 && !canProceedToEstimate()) || (num === 3 && !canConfirm())) return;
+        if (num === state.step) return;
+        if ((num > 1 && !canProceedToEstimate()) || (num === 3 && !canConfirm())) { render(); return; }
         exitPickMode(false);
         state.openPicker = null;
         state.step = num;
@@ -783,7 +786,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
                 autocapitalize="off" enterkeyhint="search"
                 role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="hits-${index}"
                 spellcheck="false"
-                aria-label="${esc(stopTitle(index))}"
+                aria-label="${esc(stopTitle(index))}" aria-describedby="map-privacy"
               >
               <div class="suggestions" data-suggestions="${index}" id="hits-${index}" role="listbox" aria-label="${esc(stopTitle(index))}" hidden></div>
             </div>
@@ -814,12 +817,14 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const calIcon = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 2v4M16 2v4M3 9.5h18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
     const clockIcon = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 7v5l3.2 2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
+    const firstPickup = addDays(todayIso, 1);
+    const firstReturn = state.date > firstPickup ? state.date : firstPickup;
     const pickupDateView = state.calView ?? parseIsoDate(state.date);
     const pickupPopover =
       state.openPicker === "pickup-date"
         ? renderDatePicker({
             value: state.date,
-            minDate: todayIso,
+            minDate: firstPickup,
             viewYear: pickupDateView.year,
             viewMonth: pickupDateView.month,
             todayIso,
@@ -838,7 +843,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.openPicker === "return-date"
         ? renderDatePicker({
             value: state.returnDate,
-            minDate: state.date,
+            minDate: firstReturn,
             viewYear: returnDateView.year,
             viewMonth: returnDateView.month,
             todayIso,
@@ -877,10 +882,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         : state.mode === "disposal"
           ? `
             <label class="field">
-              <span>Charter duration</span>
+              <span>Charter duration (min 3 hours)</span>
               <select id="disposal-hours">
-                ${Array.from({ length: 12 }, (_, i) => i + 1)
-                  .map((h) => `<option value="${h}" ${state.hours === h ? "selected" : ""}>${h} hour${h === 1 ? "" : "s"}</option>`)
+                ${[3, 4, 5, 6, 8, 10, 12]
+                  .map((h) => `<option value="${h}" ${state.hours === h ? "selected" : ""}>${h} hours</option>`)
                   .join("")}
               </select>
             </label>
@@ -909,6 +914,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     bodyEl.innerHTML = `
       <div class="mode-tabs" role="group" aria-label="Charter trip type">${modeTabs}</div>
 
+      <p class="fare-note" id="map-privacy">${isDemo ? "Use sample places. " : ""}External map services receive your address searches and route coordinates.</p>
       <div class="stops-list">${stopRows}</div>
 
       <div class="stop-toolbar">
@@ -931,7 +937,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           </button>
         </div>
         <div class="field">
-          <span>Pickup time</span>
+          <span>Pickup time (SGT)</span>
           <button type="button" class="picker-trigger" data-open-picker="pickup-time" aria-expanded="${state.openPicker === "pickup-time"}">
             <span class="picker-value">${esc(formatDisplayTime(state.time))}</span>
             <span class="picker-icon">${clockIcon}</span>
@@ -954,7 +960,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     for (const button of bodyEl.querySelectorAll("[data-open-picker]")) {
       button.setAttribute("aria-label", button.previousElementSibling.textContent + " " + button.textContent.trim());
     }
-    attachStep1Listeners();
+    attachStep1Listeners(firstPickup, firstReturn);
   }
 
   function attachSearch(input) {
@@ -1063,7 +1069,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     };
   }
 
-  function attachStep1Listeners() {
+  function attachStep1Listeners(firstPickup, firstReturn) {
     bodyEl.querySelector("#sample-trip")?.addEventListener("click", loadExample);
     bodyEl.querySelectorAll(".mode-btn").forEach((btn) => {
       btn.addEventListener("click", () => setMode(btn.dataset.mode));
@@ -1094,8 +1100,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           state.openPicker = null;
         } else {
           state.openPicker = target;
-          if (target === "pickup-date") state.calView = parseIsoDate(state.date);
-          else if (target === "return-date") state.calView = parseIsoDate(state.returnDate);
+          if (target === "pickup-date") state.calView = parseIsoDate(state.date < firstPickup ? firstPickup : state.date);
+          else if (target === "return-date") state.calView = parseIsoDate(state.returnDate < firstReturn ? firstReturn : state.returnDate);
         }
         render();
         if (state.openPicker) {
@@ -1114,7 +1120,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
     bodyEl.querySelectorAll("[data-cal-nav]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        const minDate = state.openPicker === "return-date" ? state.date : todayIso;
+        const minDate = state.openPicker === "return-date" ? firstReturn : firstPickup;
         const minP = parseIsoDate(minDate);
         const todayP = parseIsoDate(todayIso);
         const minYM = minP.year * 12 + (minP.month - 1);
@@ -1129,6 +1135,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     bodyEl.querySelectorAll("[data-pick-date]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const iso = btn.dataset.pickDate;
+        if (iso < defaultDateStr(1)) { render(); return; }
         if (state.openPicker === "return-date") {
           state.returnDate = iso;
         } else {
@@ -1350,7 +1357,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           <span>Estimated Total (${selected.fare.currency})</span>
           <strong>${selected.fare.symbol}${selected.fare.total}</strong>
         </div>
-        <p class="fare-note">${state.mode === "disposal" ? "Hourly hire uses the hours you select." : state.mode === "twoway" ? "One hour each way." : "One trip is billed as one hour."} The operator confirms price and availability.</p>
+        <p class="fare-note">The operator checks availability and confirms the final price.</p>
       </div>
 
       <div class="field-grid">
@@ -1360,17 +1367,17 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         </label>
         <label class="field">
           <span>Notes (optional)</span>
-          <input type="text" id="notes-input" maxlength="500" value="${esc(state.notes)}" placeholder="e.g. child seats">
+          <input type="text" id="notes-input" autocomplete="off" spellcheck="false" maxlength="500" value="${esc(state.notes)}" placeholder="e.g. child seats">
         </label>
       </div>
       <details class="trip-extras" ${state.luggage || state.flight ? "open" : ""}>
         <summary>Luggage &amp; flight details (optional)</summary>
         <div class="field-grid">
           <label class="field"><span>Luggage</span>
-            <input id="luggage" maxlength="60" placeholder="e.g. 8 large bags" value="${esc(state.luggage)}">
+            <input id="luggage" autocomplete="off" spellcheck="false" maxlength="60" placeholder="e.g. 8 large bags" value="${esc(state.luggage)}">
           </label>
           <label class="field"><span>Flight number</span>
-            <input id="flight" maxlength="18" placeholder="e.g. SQ 123" value="${esc(state.flight)}">
+            <input id="flight" autocomplete="off" spellcheck="false" maxlength="18" placeholder="e.g. SQ 123" value="${esc(state.flight)}">
           </label>
         </div>
       </details>
@@ -1430,10 +1437,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       .map((s, idx) => (s.lngLat ? `<li><strong>${esc(stopBadge(idx))}</strong><span>${esc(s.label)}</span></li>` : ""))
       .join("");
 
-    const waHref = whatsapp ? `https://wa.me/${whatsapp}?text=${encodeURIComponent(summaryText)}` : "";
-    const emailSubject = `${CONFIG.brand}: ${MODE_NAMES[state.mode]} (${state.date})`;
-    const mailHref = email ? `mailto:${email}?subject=${encodeURIComponent(emailSubject)}&body=${encodeURIComponent(summaryText)}` : "";
-
     const depTag =
       fare.pickupTiming.surcharge > 0
         ? `${fare.pickupTiming.shortLabel} +${fare.symbol}${fare.pickupTiming.surcharge}`
@@ -1456,7 +1459,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         <ul class="confirm-stops">${stopsSummary}</ul>
         ${buildPickupOptMarkup(true)}
         ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(formatDisplayDate(state.returnDate))} ${esc(formatDisplayTime(state.returnTime))} (${esc(retTag)})</p>` : ""}
-        <p class="confirm-meta">Billed time: ${esc(billingSummary(fare))}</p>
+        <p class="confirm-meta">Rate: ${esc(billingSummary(fare))}</p>
         ${state.route ? `<p class="confirm-meta">Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
         <p class="confirm-meta">Passengers: ${state.passengers}${state.notes.trim() ? ` · ${esc(state.notes.trim())}` : ""}</p>
         ${state.luggage.trim() ? `<p class="confirm-meta">Luggage: ${esc(state.luggage.trim())}</p>` : ""}
@@ -1464,17 +1467,17 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       </div>
 
       <p class="enquiry-note">${isDemo
-        ? 'Demo only. Nothing has been sent or reserved. Copy the sample to see what a dispatcher receives.'
-        : 'Send your request for review. A booking requires confirmation from the operator.'}</p>
+        ? 'Demo only. No booking has been sent or reserved. Copying includes stop coordinates and any details you added.'
+        : 'Your request includes stop coordinates and any details you added. The operator must confirm your booking.'}</p>
       <div class="handoff-actions">
         ${
-          waHref
-            ? `<a class="handoff-btn handoff-btn--wa" href="${esc(waHref)}" target="_blank" rel="noopener">Request via WhatsApp</a>`
+          whatsapp
+            ? `<button type="button" class="handoff-btn handoff-btn--wa">Request via WhatsApp</button>`
             : ""
         }
         ${
-          mailHref
-            ? `<a class="handoff-btn handoff-btn--email" href="${esc(mailHref)}">Request via email</a>`
+          email
+            ? `<button type="button" class="handoff-btn handoff-btn--email">Request via email</button>`
             : ""
         }
         <button type="button" class="secondary-btn" id="copy-summary">
@@ -1490,17 +1493,34 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       </div>
     `;
 
-    bodyEl.querySelector("#copy-summary")?.addEventListener("click", async () => {
+    // Recheck at the time of each action. A review can stay open past pickup.
+    function onRequest(selector, action) {
+      bodyEl.querySelector(selector)?.addEventListener("click", event => {
+        if (!canConfirm()) { render(); return; }
+        action(event.currentTarget);
+      });
+    }
+    onRequest(".handoff-btn--wa", () => {
+      window.open(`https://wa.me/${whatsapp}?text=${encodeURIComponent(summaryText)}`, "_blank", "noopener,noreferrer");
+    });
+    onRequest(".handoff-btn--email", () => {
+      const subject = `${CONFIG.brand}: ${MODE_NAMES[state.mode]} (${state.date})`;
+      location.href = `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(summaryText)}`;
+    });
+    onRequest("#copy-summary", async button => {
+      button.disabled = true;
+      let copied = false;
       try {
         await navigator.clipboard.writeText(summaryText);
-        state.copied = true;
-        render();
+        copied = true;
       } catch {
-        state.copied = false;
-        manualCopy = true;
-        render();
-        bodyEl.querySelector("#manual-summary")?.select();
+        // Offer manual copy only if the original review is still on screen.
       }
+      if (!button.isConnected) return;
+      state.copied = copied;
+      manualCopy = !copied;
+      render();
+      bodyEl.querySelector("#manual-summary")?.select();
     });
 
     bodyEl.querySelector("#back-step-2")?.addEventListener("click", () => {
@@ -1561,6 +1581,24 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     refreshRoute();
   }
 
+  // Refresh an open calendar or review at Singapore midnight, including
+  // tabs that were asleep. Never silently move a passenger's pickup.
+  let rolloverTimer;
+  function watchBookingDay() {
+    clearTimeout(rolloverTimer);
+    const today = defaultDateStr(0);
+    if (today !== todayIso) {
+      state.openPicker = null;
+      render();
+    }
+    const midnight = Date.parse(addDays(today, 1) + "T00:00:00+08:00");
+    rolloverTimer = setTimeout(watchBookingDay, Math.max(1, midnight - Date.now()));
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) watchBookingDay();
+  });
+  window.addEventListener("pageshow", watchBookingDay);
+  watchBookingDay();
   if (isDemo && new URLSearchParams(location.search).get("example") === "outing") loadExample();
   else render();
 }

@@ -7,7 +7,13 @@ export async function fetchJSON(url, signal, timeout = 5000) {
   signal?.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(abort, timeout);
   try {
-    const res = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    // Public map services need neither cookies nor the booking page's path or query.
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+      credentials: "omit",
+      referrerPolicy: "strict-origin",
+    });
     if (!res.ok) throw new Error(`Request failed (${res.status})`);
     return await res.json();
   } catch (error) {

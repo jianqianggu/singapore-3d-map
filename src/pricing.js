@@ -1,7 +1,7 @@
 // Pure SGD charter fare estimator across all 4 trip modes and 3 fleet tiers,
 // including departure-time pricing bands (off-peak, peak, and late-night).
 
-import { CONFIG } from "./config.js?v=one-hour";
+import { CONFIG } from "./config.js?v=distance-1";
 
 /**
  * Classify a "HH:MM" 24-hour departure time into a pricing band.
@@ -31,32 +31,69 @@ export function classifyDepartureTime(timeStr) {
   return { band: "offpeak", label: "Off-peak", shortLabel: "Off-peak", surcharge: 0 };
 }
 
-// Each transfer costs one hourly block. Only explicit hourly hire uses
-// a selected number of hours. Route distance and ETA are informational.
+/**
+ * Estimate charter price in SGD.
+ * A caller may supply its own fleet for a rate preview without changing the public configuration.
+ * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string, pickupTime?: string, returnTime?: string }} params
+ */
 export function estimateFare({
   mode,
-  hours = 1,
+  distanceKm = 0,
+  hours = 3,
   stopCount = 0,
   vehicleId = "minibus13",
   pickupTime = "",
   returnTime = "",
 }, fleet = CONFIG.fleet) {
-  const vehicle = fleet.find(v => v.id === vehicleId) ?? fleet[0];
+  const vehicle = fleet.find((v) => v.id === vehicleId) ?? CONFIG.fleet[0];
   const sym = CONFIG.currencySymbol;
-  const blocksPerLeg = mode === "disposal" ? Math.max(1, Math.ceil(Number(hours) || 1)) : 1;
-  const legs = mode === "twoway" ? 2 : 1;
+  const km = Math.max(0, Number(distanceKm) || 0);
   const extraStops = Math.max(0, Math.floor(Number(stopCount) || 0));
   const items = [];
-  const rate = `${blocksPerLeg} h × ${sym}${vehicle.perHour}`;
-  const legNames = legs === 2 ? ["Outbound", "Return"] : [mode === "disposal" ? "Hourly hire" : "Trip"];
-  for (const label of legNames) {
-    items.push({ label: `${label} (${rate})`, amount: blocksPerLeg * vehicle.perHour });
-  }
-  if (extraStops > 0) {
+
+  if (mode === "disposal") {
+    const billableHours = Math.max(Math.round(Number(hours) || vehicle.minHours), vehicle.minHours);
     items.push({
-      label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-      amount: extraStops * vehicle.extraStop,
+      label: `Hourly charter (${billableHours}h × ${sym}${vehicle.perHour})`,
+      amount: Math.round(billableHours * vehicle.perHour),
     });
+    if (extraStops > 0) {
+      items.push({
+        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
+        amount: Math.round(extraStops * vehicle.extraStop),
+      });
+    }
+  } else if (mode === "twoway") {
+    const legAmount = Math.round(vehicle.base + km * vehicle.perKm);
+    items.push({
+      label: `Outbound transfer (${km.toFixed(1)} km)`,
+      amount: legAmount,
+    });
+    items.push({
+      label: `Return transfer (${km.toFixed(1)} km)`,
+      amount: legAmount,
+    });
+    if (extraStops > 0) {
+      items.push({
+        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
+        amount: Math.round(extraStops * vehicle.extraStop),
+      });
+    }
+  } else {
+    items.push({
+      label: "Base charter fee",
+      amount: Math.round(vehicle.base),
+    });
+    items.push({
+      label: `Distance (${km.toFixed(1)} km × ${sym}${vehicle.perKm.toFixed(2)})`,
+      amount: Math.round(km * vehicle.perKm),
+    });
+    if (extraStops > 0) {
+      items.push({
+        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
+        amount: Math.round(extraStops * vehicle.extraStop),
+      });
+    }
   }
 
   const pickupTiming = classifyDepartureTime(pickupTime);
@@ -91,8 +128,6 @@ export function estimateFare({
   const total = items.reduce((sum, item) => sum + item.amount, 0);
   return {
     total,
-    blocksPerLeg,
-    legs,
     currency: CONFIG.currency,
     symbol: sym,
     items,

@@ -17,6 +17,12 @@ Built from scratch with zero build step using MapLibre GL JS, OpenStreetMap vect
 
 ## Configuration (`src/config.js`)
 
+Pickup requests close at the start of the pickup date in Singapore (UTC+8). A passenger can request a 00:00 trip until 23:59 on the preceding day. The demo rechecks the date before copying or opening a configured handoff. A production booking service must independently validate the cutoff, fare and availability when it receives a request.
+
+Use public sample places. Photon receives searches as you type. Nominatim handles explicit fallback searches and reverse lookups. OSRM receives route coordinates and nearby pickup candidates. The URL fragment reflects the map view. A copied request includes precise stop coordinates and the details entered on the form.
+
+When upgrading MapLibre, update both asset URLs, their integrity hashes and the allowed paths in the content security policy in `index.html`.
+
 Edit [`src/config.js`](src/config.js) to set operator contact details and charter rates:
 
 ```js
@@ -31,9 +37,9 @@ export const CONFIG = {
     midnightSurcharge: 25,  // 23:00–06:59
   },
   fleet: [
-    { id: "minibus13", name: "13-Seater Minibus", seats: 13, luggage: "10 bags", perHour: 65,  extraStop: 15 },
-    { id: "midibus23", name: "23-Seater Midibus", seats: 23, luggage: "16 bags", perHour: 85,  extraStop: 20 },
-    { id: "coach45",   name: "45-Seater Coach",   seats: 45, luggage: "35 bags", perHour: 115, extraStop: 25 },
+    { id: "minibus13", name: "13-Seater Minibus", seats: 13, luggage: "10 bags", base: 55,  perKm: 1.5, perHour: 65,  extraStop: 15, minHours: 3 },
+    { id: "midibus23", name: "23-Seater Midibus", seats: 23, luggage: "16 bags", base: 75,  perKm: 2.0, perHour: 85,  extraStop: 20, minHours: 3 },
+    { id: "coach45",   name: "45-Seater Coach",   seats: 45, luggage: "35 bags", base: 110, perKm: 2.8, perHour: 115, extraStop: 25, minHours: 3 },
   ],
 };
 ```
@@ -42,9 +48,9 @@ export const CONFIG = {
 
 These are editable examples for the Singapore charter demo. Confirm each operator’s actual rates before using them for a quote.
 
-- **One-way and multi-stop** use exactly one hour at the selected bus rate, regardless of distance or driving time. Extra stops retain their own fee.
-- **Return** counts as two trips, one hour each way.
-- **Hourly hire** uses the number of hours selected by the passenger.
+- **One-way / Multi-stop:** `base + round(distanceKm × perKm) + extraStops × extraStop + departureSurcharge`
+- **Two-way (Return):** `2 × round(base + distanceKm × perKm) + extraStops × extraStop + departureSurcharge + returnSurcharge`
+- **Hourly Disposal:** `max(hours, minHours) × perHour + extraStops × extraStop + departureSurcharge`
 - **Departure-time bands:** Peak (`07:00–09:30` & `17:00–20:00`: `+S$15`), Late-night (`23:00–07:00`: `+S$25`), Off-peak (`S$0`). A live notice on Step 1 warns users when departure timing affects the fare, and the clickable 3-step header lets them jump directly between completed steps.
 
 ### URL Parameters
@@ -134,6 +140,13 @@ Run the tests with Node.js 22+ via `npm test`. Syntax-check all modules with the
 
 ```sh
 for f in src/*.js; do node --check "$f"; done
+```
+
+The optional browser regression test uses installed Chrome and Playwright. It checks the Singapore midnight cutoff, review, clipboard fallback and reset with simulated services. It does not need a running server.
+
+```sh
+npm install --no-save --package-lock=false playwright
+node scripts/review.browser.mjs
 ```
 
 ## Credits & External Services

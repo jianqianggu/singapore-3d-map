@@ -6,8 +6,11 @@ export function singaporeNow(now = Date.now()) {
 }
 
 export function scheduleError({ date, time, mode, returnDate, returnTime }, now = singaporeNow()) {
+  // Calendar cutoff in Singapore, so even a 00:00 trip tomorrow is eligible.
+  if (!date || date <= now.slice(0, 10)) {
+    return "Same-day bookings are closed. Choose tomorrow or later (Singapore time).";
+  }
   const pickup = date + "T" + time;
-  if (pickup <= now) return "Choose a future pickup time (Singapore time).";
   if (mode === "twoway" && returnDate + "T" + returnTime <= pickup) {
     return "Return must be after pickup.";
   }

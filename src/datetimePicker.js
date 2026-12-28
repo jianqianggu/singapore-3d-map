@@ -1,8 +1,8 @@
 // Custom mobile-friendly date picker (quick month jumps + calendar) and
 // scrollable 3-column clock wheel (Hour : 15-min : AM/PM) with post-selection rate display.
 
-import { CONFIG } from "./config.js?v=one-hour";
-import { classifyDepartureTime } from "./pricing.js?v=one-hour";
+import { CONFIG } from "./config.js?v=distance-1";
+import { classifyDepartureTime } from "./pricing.js?v=distance-1";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_LONG = [
@@ -178,6 +178,7 @@ export function renderDatePicker({ value, minDate, viewYear, viewMonth, todayIso
 
   return `
     <div class="picker-panel" data-picker-target="${target}" role="dialog" aria-label="Choose date">
+      ${target === "pickup-date" ? '<p class="fare-note">Book by the day before pickup (Singapore time).</p>' : ""}
       <div class="picker-months">${quickMonths.join("")}</div>
       ${shortcuts ? `<div class="picker-shortcuts">${shortcuts}</div>` : ""}
       <div class="picker-month-bar">

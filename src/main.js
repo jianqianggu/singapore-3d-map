@@ -4,8 +4,8 @@ import { placeTrees, toLocal } from "./placement.js";
 import { loadCanopyCrowns } from "./canopy.js";
 import { RouteCamera } from "./camera.js";
 import { RouteLayer } from "./routeLayer.js";
-import { initBooking } from "./booking.js?v=one-hour";
-import { fetchJSON } from "./request.js";
+import { initBooking } from "./booking.js?v=distance-1";
+import { fetchJSON } from "./request.js?v=distance-1";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];
 const MIN_ZOOM = 7.5;

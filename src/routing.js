@@ -1,4 +1,4 @@
-import { fetchJSON } from "./request.js";
+import { fetchJSON } from "./request.js?v=distance-1";
 import { inSingapore } from "./border.js";
 // Driving road routing and 100 m pickup-zone optimization via OSRM,
 // strictly limited within Singapore's borders, with straight-line haversine fallback.

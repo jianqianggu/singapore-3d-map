@@ -1,4 +1,4 @@
-import { fetchJSON } from "./request.js";
+import { fetchJSON } from "./request.js?v=distance-1";
 import { SG_BOUNDS, inSingapore } from "./border.js";
 // Singapore place search (Photon primary + Nominatim fallback) and reverse geocoding.
 
