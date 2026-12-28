@@ -13,7 +13,11 @@ const bootstrap = `
   const noop = () => {};
   initBooking({
     map: { on: noop, getCanvas: () => document.querySelector("#map") },
-    routeLayer: { setRoute: noop, setMarkers: noop, setPickupZone: noop, fitRoute: noop, resetView: noop },
+    routeLayer: {
+      setRoute: route => { window.drawnRoute = route; },
+      setMarkers: stops => { window.pins = stops.map(stop => stop.lngLat); },
+      fitRoute: noop, resetView: noop,
+    },
     sheetEl: document.querySelector("#booking-sheet"),
     pickBannerEl: document.querySelector("#pick-banner"),
   });
@@ -41,11 +45,14 @@ try {
       }
     }
     if (request.method() === "GET" && url.origin === "https://router.project-osrm.org") {
-      if (url.pathname.startsWith("/table/")) return route.fulfill({ json: {} });
+      const coordinates = url.pathname.split("/").at(-1).split(";").map(pair => pair.split(",").map(Number));
+      if (url.pathname.startsWith("/table/")) return route.fulfill({ json: {
+        distances: [[4000], [3300]], sources: [{ location: coordinates[0] }, { location: coordinates[1] }],
+      } });
       if (url.pathname.startsWith("/route/")) {
-        const coordinates = [[103.8571, 1.2936], [103.8637, 1.2816]];
+        const original = coordinates[0][0] === 103.8571 && coordinates[0][1] === 1.2936;
         return route.fulfill({ json: { routes: [
-          { distance: 4000, duration: 600, geometry: { type: "LineString", coordinates } },
+          { distance: original ? 4000 : 3300, duration: original ? 600 : 420, geometry: { type: "LineString", coordinates } },
         ] } });
       }
     }
@@ -65,10 +72,18 @@ try {
 
   await page.clock.setFixedTime(new Date("2026-12-31T15:59:00Z"));
   await page.goto(origin + "/?example=outing");
+  await page.waitForSelector("#to-step-2:enabled");
+  const requested = [[103.8571, 1.2936], [103.8637, 1.2816]];
+  assert.deepEqual(await page.evaluate(() => window.drawnRoute.coordinates), requested);
+  assert.deepEqual(await page.evaluate(() => window.pins), requested);
+  assert.equal(await page.innerText(".live-estimate-price"), "S$60");
+  assert.doesNotMatch(await page.innerText("#sheet-body"), /alternative|keep exact pin|walk/i);
   await page.click("#to-step-2");
+  assert.equal(await page.innerText(".fare-total strong"), "S$60");
+  assert.match(await page.innerText(".fare-box"), /Distance discount\s*−S\$1/);
   await page.fill("#notes-input", "Sample group A");
   await page.click("#to-step-3");
-  assert.equal(await page.innerText(".confirm-price"), "S$61");
+  assert.equal(await page.innerText(".confirm-price"), "S$60");
   assert.equal(await page.locator(".handoff-btn").count(), 0);
   assert.deepEqual(await page.evaluate(() => window.copies), []);
 
@@ -78,7 +93,11 @@ try {
   await page.evaluate(() => { window.permission = "allow"; });
   await page.click("#copy-summary");
   await page.waitForSelector("#manual-summary", { state: "detached" });
-  assert.match(await page.evaluate(() => window.copies[0]), /Estimated fare: S\$61/);
+  const summary = await page.evaluate(() => window.copies[0]);
+  assert.match(summary, /Estimated fare: S\$60/);
+  assert.match(summary, /Pickup \(A\): Suntec Convention Centre \(1\.29360, 103\.85710\)/);
+  assert.match(summary, /Route: 4\.0 km \(~10 min driving\)/);
+  assert.doesNotMatch(summary, /alternative|walk|3\.3 km/i);
 
   // A permission response for a previous passenger must not change the next review.
   await page.evaluate(() => { window.permission = "wait"; });

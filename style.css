@@ -148,7 +148,7 @@ button:disabled { cursor: default; }
   display: grid;
   gap: 8px;
 }
-.tilt-head, .picker-month-bar, .step3-footer, .summary-bar, .pickup-opt-head, .fare-row, .fare-total {
+.tilt-head, .picker-month-bar, .step3-footer, .summary-bar, .fare-row, .fare-total {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -195,7 +195,6 @@ button:disabled { cursor: default; }
 .route-pin:active { cursor: grabbing; }
 .route-pin--pickup, .stop-badge--pickup, .confirm-stops li:first-child strong { background: #006c5b; }
 .route-pin--dropoff, .stop-badge--dropoff, .confirm-stops li:last-child:not(:only-child) strong { background: #245bc0; }
-.route-pin--pickup-opt { width: 24px; height: 24px; cursor: default; background: #0f766e; }
 #map .maplibregl-ctrl-group { border-radius: 11px; background: var(--card-solid); box-shadow: var(--lift); }
 #map .maplibregl-ctrl-group button { width: var(--touch); height: var(--touch); }
 #map .maplibregl-ctrl-group button + button { border-color: var(--line); }
@@ -388,15 +387,13 @@ button:disabled { cursor: default; }
 .picker-trigger[aria-expanded="true"] { border-color: var(--accent); }
 .picker-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .picker-icon { display: flex; color: var(--muted); flex: none; }
-.pickup-opt, .status-msg, .fare-box {
+.status-msg, .fare-box {
   padding: 12px;
   border-radius: 12px;
   background: var(--wash);
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.pickup-opt:not(.pickup-opt--muted) { background: var(--tint); }
-.pickup-opt-actions { text-align: right; }
 .status-msg { background: color-mix(in srgb, var(--error) 9%, transparent); color: var(--error); }
 .picker-panel {
   border: 1px solid var(--line);

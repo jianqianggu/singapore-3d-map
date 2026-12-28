@@ -1,6 +1,6 @@
 import { fetchJSON } from "./request.js?v=distance-1";
 import { inSingapore } from "./border.js";
-// Driving road routing and 100 m pickup-zone optimization via OSRM,
+// Driving routes and a 100 m fare comparison via OSRM,
 // strictly limited within Singapore's borders, with straight-line haversine fallback.
 
 export function haversineKm([lng1, lat1], [lng2, lat2]) {
@@ -24,16 +24,6 @@ export function offsetLngLat([lng, lat], eastMeters, northMeters) {
   return [lng + dLng, lat + dLat];
 }
 
-/** Build a GeoJSON Polygon approximating a circle of `radiusMeters` around `centerLngLat`. */
-export function circlePolygon(centerLngLat, radiusMeters = 100, steps = 48) {
-  const ring = [];
-  for (let i = 0; i <= steps; i++) {
-    const angle = (i / steps) * Math.PI * 2;
-    ring.push(offsetLngLat(centerLngLat, Math.cos(angle) * radiusMeters, Math.sin(angle) * radiusMeters));
-  }
-  return { type: "Polygon", coordinates: [ring] };
-}
-
 function fallbackRoute(waypoints) {
   let straightKm = 0;
   for (let i = 1; i < waypoints.length; i++) {
@@ -49,16 +39,9 @@ function fallbackRoute(waypoints) {
   };
 }
 
-/**
- * Sample road-snapped points within `radiusMeters` of `pickupLngLat` in a single OSRM Table call
- * to find a shorter/cheaper pickup spot (e.g. avoiding a one-way loop or divided-road U-turn).
- * Returns null if the user's exact pin is already optimal or the service is unavailable.
- * @param {[number, number]} pickupLngLat
- * @param {[number, number]} nextLngLat
- * @param {number} [radiusMeters]
- * @param {AbortSignal} [signal]
- */
-export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters = 100, signal) {
+// Only the pricing calculation can use this point. It never becomes a stop.
+async function findFareReference(pickupLngLat, nextLngLat, signal) {
+  const radiusMeters = 100;
   if (!inSingapore(pickupLngLat) || !inSingapore(nextLngLat)) return null;
 
   const candidates = [pickupLngLat];
@@ -83,50 +66,24 @@ export async function findCheapestPickup(pickupLngLat, nextLngLat, radiusMeters 
       `?sources=${sourcesParam}&destinations=${destIdx}&annotations=distance,duration`;
     const data = await fetchJSON(url, signal, 2500);
     const baseDistM = data.distances?.[0]?.[0];
-    const baseDurS = data.durations?.[0]?.[0] ?? 0;
     const baseSnapped = data.sources?.[0]?.location;
     if (!Number.isFinite(baseDistM) || (Array.isArray(baseSnapped) && !inSingapore(baseSnapped))) return null;
 
     let best = null;
     for (let i = 1; i < candidates.length; i++) {
       const distM = data.distances?.[i]?.[0];
-      const durS = data.durations?.[i]?.[0] ?? 0;
       const src = data.sources?.[i];
       const snapped = src?.location;
-      if (!Number.isFinite(distM) || !Array.isArray(snapped) || snapped.length < 2) continue;
+      if (!Number.isFinite(distM) || distM <= 0 || !Array.isArray(snapped) || snapped.length < 2) continue;
       if (!inSingapore(snapped)) continue;
 
-      const walkMeters = Math.round(haversineMeters(pickupLngLat, snapped));
-      if (walkMeters < 12 || walkMeters > radiusMeters) continue;
-
-      const savedMeters = baseDistM - distM;
-      // Require genuinely meaningful detour reduction (more than just walking down a straight road).
-      if (savedMeters < Math.max(150, walkMeters + 60)) continue;
-
-      if (!best || distM < best.distM - 25 || (Math.abs(distM - best.distM) <= 25 && walkMeters < best.walkMeters)) {
-        best = {
-          snapped: [Number(snapped[0]), Number(snapped[1])],
-          distM,
-          durS,
-          walkMeters,
-          savedMeters,
-          roadName: typeof src?.name === "string" ? src.name.trim() : "",
-        };
-      }
+      const offset = haversineMeters(pickupLngLat, snapped);
+      if (!Number.isFinite(offset) || offset < 12 || offset > radiusMeters) continue;
+      // Keep the existing minimum detour threshold, then take the shortest candidate.
+      if (baseDistM - distM < Math.max(150, offset + 60)) continue;
+      if (!best || distM < best.distM) best = { snapped, distM };
     }
-
-    if (!best) return null;
-
-    return {
-      originalLngLat: pickupLngLat,
-      optimizedLngLat: best.snapped,
-      walkMeters: best.walkMeters,
-      walkMin: Math.max(1, Math.round(best.walkMeters / 75)),
-      savedMeters: Math.round(best.savedMeters),
-      savedKm: best.savedMeters / 1000,
-      savedDurationSec: Math.max(0, Math.round(baseDurS - best.durS)),
-      roadName: best.roadName,
-    };
+    return best?.snapped ?? null;
   } catch (err) {
     if (err?.name === "AbortError") throw err;
     return null;
@@ -165,4 +122,17 @@ export async function fetchRoute(waypoints, signal) {
     if (err?.name === "AbortError") throw err;
   }
   return fallbackRoute(waypoints);
+}
+
+// The actual route owns the pickup, map geometry, distance and ETA. Reprice
+// only when a complete road route through the same remaining stops is shorter.
+export async function fetchQuoteRoute(waypoints, mode, signal) {
+  const route = await fetchRoute(waypoints, signal);
+  if (!route || route.fallback || mode === "disposal") return route;
+
+  const reference = await findFareReference(waypoints[0], waypoints[1], signal);
+  if (!reference) return route;
+  const comparison = await fetchRoute([reference, ...waypoints.slice(1)], signal);
+  if (!comparison || comparison.fallback || comparison.distanceKm >= route.distanceKm) return route;
+  return { ...route, billableDistanceKm: comparison.distanceKm };
 }

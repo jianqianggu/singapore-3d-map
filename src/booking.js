@@ -15,9 +15,9 @@ import {
   WHEEL_MINUTES,
   WHEEL_PERIODS,
 } from "./datetimePicker.js?v=distance-1";
-import { inSingapore, reverseGeocode, reverseGeocodeRoad, searchPlaces } from "./geocode.js?v=distance-1";
-import { estimateFare } from "./pricing.js?v=distance-1";
-import { fetchRoute, findCheapestPickup } from "./routing.js?v=distance-1";
+import { inSingapore, reverseGeocode, searchPlaces } from "./geocode.js?v=pickup-1";
+import { estimateFare } from "./pricing.js?v=pickup-1";
+import { fetchQuoteRoute } from "./routing.js?v=pickup-1";
 
 const MODES = [
   { id: "oneway", label: "One-way" },
@@ -104,8 +104,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     notes: "",
     route: null,
     routing: false,
-    pickupOptimization: null,
-    useExactPickup: true,
     pickingIndex: null,
     openPicker: null,
     calView: null,
@@ -212,7 +210,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     state.routing = false;
     state.copied = false;
     state.route = null;
-    state.pickupOptimization = null;
     routeLayer.setRoute(null);
   }
 
@@ -221,6 +218,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     return estimateFare({
       mode: state.mode,
       distanceKm: state.route?.distanceKm ?? 0,
+      billableDistanceKm: state.route?.billableDistanceKm,
       hours: state.hours,
       stopCount: activeExtraStopsCount(),
       vehicleId,
@@ -233,25 +231,17 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const { vehicle, symbol } = fare;
     if (state.mode === "disposal") return `${state.hours} h × ${symbol}${vehicle.perHour}/h`;
     const rate = `${symbol}${vehicle.base} base + ${symbol}${vehicle.perKm.toFixed(2)}/km`;
-    return state.mode === "twoway" ? rate + " each way" : rate;
-  }
-
-  function resetPickupOptimization() {
-    state.pickupOptimization = null;
-    state.useExactPickup = true;
+    const discount = fare.distanceDiscount ? ` · ${symbol}${fare.distanceDiscount} discount` : "";
+    return rate + (state.mode === "twoway" ? " each way" : "") + discount;
   }
 
   async function refreshRoute(shouldFit = true) {
     cancelSearch();
     invalidateRoute();
-    // A different trip can produce a different suggested pickup.
-    state.useExactPickup = true;
     routeLayer.setMarkers(state.stops, handleMarkerDrag);
 
-    const pickupLngLat = state.stops[0]?.lngLat ?? null;
     const waypoints = validWaypoints();
     if (waypoints.length < 2 || !stopsReady(state.stops, state.mode)) {
-      routeLayer.setPickupZone(pickupLngLat, { radiusMeters: 100 });
       render();
       if (shouldFit && waypoints.length === 1) routeLayer.fitRoute(waypoints);
       return;
@@ -261,26 +251,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const signal = routeAbort.signal;
     const token = routeToken;
     state.routing = true;
-    routeLayer.setPickupZone(pickupLngLat, { radiusMeters: 100 });
     render();
 
     try {
-      let opt = null;
-      if (pickupLngLat && state.mode !== "disposal") {
-        opt = await findCheapestPickup(pickupLngLat, waypoints[1], 100, signal);
-        if (token !== routeToken) return;
-      }
-      state.pickupOptimization = opt
-        ? {
-            ...opt,
-            optimizedLabel: opt.roadName || "nearby pickup point",
-          }
-        : null;
-
-      const activeOpt = state.pickupOptimization && !state.useExactPickup ? state.pickupOptimization : null;
-      const effectiveWaypoints = activeOpt ? [activeOpt.optimizedLngLat, ...waypoints.slice(1)] : waypoints;
-
-      const route = await fetchRoute(effectiveWaypoints, signal);
+      const route = await fetchQuoteRoute(waypoints, state.mode, signal);
       if (token !== routeToken) return;
       state.route = route;
       state.routing = false;
@@ -291,38 +265,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         return;
       }
 
-      routeLayer.setPickupZone(pickupLngLat, {
-        radiusMeters: 100,
-        optimizedLngLat: activeOpt?.optimizedLngLat ?? null,
-        label: activeOpt?.optimizedLabel,
-        walkMeters: activeOpt?.walkMeters,
-      });
       routeLayer.setRoute(route?.geometry ?? null);
       render();
       if (shouldFit && route?.geometry?.coordinates?.length) {
         routeLayer.fitRoute([...waypoints, ...route.geometry.coordinates]);
-      }
-
-      if (state.pickupOptimization) {
-        const target = state.pickupOptimization.optimizedLngLat;
-        const resolved = await reverseGeocodeRoad(target, state.pickupOptimization.roadName, signal);
-        if (
-          token === routeToken &&
-          state.pickupOptimization &&
-          state.pickupOptimization.optimizedLngLat[0] === target[0] &&
-          state.pickupOptimization.optimizedLngLat[1] === target[1]
-        ) {
-          state.pickupOptimization.optimizedLabel = resolved;
-          if (!state.useExactPickup) {
-            routeLayer.setPickupZone(pickupLngLat, {
-              radiusMeters: 100,
-              optimizedLngLat: target,
-              label: resolved,
-              walkMeters: state.pickupOptimization.walkMeters,
-            });
-          }
-          render();
-        }
       }
     } catch (err) {
       if (token !== routeToken || err?.name === "AbortError") return;
@@ -342,7 +288,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     }
     state.statusMsg = "";
     if (state.step > 1) state.step = 1;
-    if (index === 0) resetPickupOptimization();
     state.stops[index].lngLat = lngLat;
     state.stops[index].label = `${lngLat[1].toFixed(5)}, ${lngLat[0].toFixed(5)}`;
     await refreshRoute(false);
@@ -391,7 +336,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     }
     const idx = state.pickingIndex;
     state.statusMsg = "";
-    if (idx === 0) resetPickupOptimization();
     state.stops[idx].lngLat = lngLat;
     state.stops[idx].label = `${lngLat[1].toFixed(5)}, ${lngLat[0].toFixed(5)}`;
     exitPickMode(true);
@@ -423,7 +367,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           return;
         }
         state.statusMsg = "";
-        resetPickupOptimization();
         state.stops[0].lngLat = lngLat;
         state.stops[0].label = `${lngLat[1].toFixed(5)}, ${lngLat[0].toFixed(5)}`;
         await refreshRoute(true);
@@ -469,7 +412,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     const first = state.stops[0];
     const lastIdx = state.stops.length - 1;
     const last = state.stops[lastIdx];
-    resetPickupOptimization();
     state.stops[0] = { ...last, role: "pickup" };
     state.stops[lastIdx] = { ...first, role: "dropoff" };
     refreshRoute(true);
@@ -504,14 +446,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       const coords = stop.lngLat ? ` (${stop.lngLat[1].toFixed(5)}, ${stop.lngLat[0].toFixed(5)})` : "";
       lines.push(`${roleLabel}: ${stop.label || "Selected point"}${coords}`);
     });
-
-    if (state.pickupOptimization && !state.useExactPickup && state.mode !== "disposal") {
-      const opt = state.pickupOptimization;
-      const optCoords = ` (${opt.optimizedLngLat[1].toFixed(5)}, ${opt.optimizedLngLat[0].toFixed(5)})`;
-      lines.push(
-        `Alternative pickup requested, subject to approval (~${opt.walkMeters} m): ${opt.optimizedLabel}${optCoords}`
-      );
-    }
 
     const pickupBand =
       fare.pickupTiming.surcharge > 0
@@ -566,111 +500,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         if (num === 3) state.copied = false;
         render();
       });
-    });
-  }
-
-  function buildPickupOptMarkup(compact = false) {
-    const opt = state.pickupOptimization;
-    if (!opt || state.mode === "disposal") return "";
-    const benefit = `avoids a <strong>${opt.savedMeters >= 1000 ? `${opt.savedKm.toFixed(1)} km` : `${opt.savedMeters} m`}</strong> detour`;
-
-    if (state.useExactPickup) {
-      if (compact) return "";
-      return `
-        <div class="pickup-opt pickup-opt--muted">
-          <div class="pickup-opt-body">
-            Using your pin. A nearby alternative at <strong>${esc(opt.optimizedLabel)}</strong> (~${opt.walkMeters} m away) ${benefit}. The operator must approve the pickup.
-          </div>
-          <div class="pickup-opt-actions">
-            <button type="button" class="text-btn" data-action="zoom-pickup-zone">Zoom in</button>
-            <button type="button" class="text-btn" data-action="toggle-pickup-opt">Try alternative</button>
-          </div>
-        </div>
-      `;
-    }
-
-    return `
-      <div class="pickup-opt ${compact ? "pickup-opt--compact" : ""}">
-        <div class="pickup-opt-head">
-          <strong>Alternative pickup · ~${opt.walkMeters} m away</strong>
-          ${
-            compact
-              ? ""
-              : `<button type="button" class="text-btn" data-action="zoom-pickup-zone">Zoom in</button>`
-          }
-        </div>
-        <div class="pickup-opt-body">
-          Requested <strong>${esc(opt.optimizedLabel)}</strong> instead. This ${benefit}. Subject to operator approval.
-        </div>
-        ${
-          compact
-            ? ""
-            : `<div class="pickup-opt-actions">
-                <button type="button" class="text-btn" data-action="toggle-pickup-opt">Keep exact pin</button>
-              </div>`
-        }
-      </div>
-    `;
-  }
-
-  async function toggleExactPickup() {
-    const opt = state.pickupOptimization;
-    const pickupLngLat = state.stops[0]?.lngLat;
-    const waypoints = validWaypoints();
-    if (!opt || !pickupLngLat || waypoints.length < 2) return;
-
-    if (state.routing) return;
-    state.step = 1;
-    state.useExactPickup = !state.useExactPickup;
-    const activeOpt = state.useExactPickup ? null : opt;
-    const effectiveWaypoints = activeOpt ? [activeOpt.optimizedLngLat, ...waypoints.slice(1)] : waypoints;
-
-    routeAbort?.abort();
-    routeAbort = new AbortController();
-    const token = ++routeToken;
-    state.route = null;
-    routeLayer.setRoute(null);
-    state.routing = true;
-    routeLayer.setPickupZone(pickupLngLat, {
-      radiusMeters: 100,
-      optimizedLngLat: activeOpt?.optimizedLngLat ?? null,
-      label: activeOpt?.optimizedLabel,
-      walkMeters: activeOpt?.walkMeters,
-    });
-    render();
-
-    try {
-      const route = await fetchRoute(effectiveWaypoints, routeAbort.signal);
-      if (token !== routeToken) return;
-      state.route = route;
-      state.routing = false;
-      if (!route) {
-        state.statusMsg = "Buses only operate within Singapore's borders. Move pins onto Singapore roads.";
-      }
-      routeLayer.setRoute(route?.geometry ?? null);
-      render();
-      if (route?.geometry) routeLayer.fitRoute([...waypoints, ...route.geometry.coordinates]);
-    } catch (err) {
-      if (token !== routeToken || err?.name === "AbortError") return;
-      state.routing = false;
-      state.statusMsg = "Route unavailable. Adjust a pin to retry.";
-      render();
-    }
-  }
-
-  function attachPickupOptListeners() {
-    bodyEl.querySelector('[data-action="toggle-pickup-opt"]')?.addEventListener("click", toggleExactPickup);
-    bodyEl.querySelector('[data-action="zoom-pickup-zone"]')?.addEventListener("click", () => {
-      const pickupLngLat = state.stops[0]?.lngLat;
-      if (!pickupLngLat) return;
-      const target = state.pickupOptimization?.optimizedLngLat
-        ? [
-            (pickupLngLat[0] + state.pickupOptimization.optimizedLngLat[0]) / 2,
-            (pickupLngLat[1] + state.pickupOptimization.optimizedLngLat[1]) / 2,
-          ]
-        : pickupLngLat;
-      routeLayer.pauseCamera();
-      map.flyTo({ center: target, zoom: 17.2, bearing: 0, pitch: map.getPitch(), duration: 750 });
     });
   }
 
@@ -949,7 +778,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       ${scheduleExtra}
 
       <p id="step1-problem" class="status-msg" role="alert" ${problem ? "" : "hidden"}>${esc(problem)}</p>
-      ${buildPickupOptMarkup()}
       ${liveEstimate}
 
       <button type="button" class="primary-btn" id="to-step-2" ${ready ? "" : "disabled"}>
@@ -980,7 +808,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     function select(item) {
       if (!input.isConnected || !item) return;
       close();
-      if (index === 0) resetPickupOptimization();
       Object.assign(stop, { label: item.label, lngLat: item.lngLat });
       state.statusMsg = "";
       input.blur();
@@ -1049,9 +876,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       }
       if (stop.lngLat || state.routing || state.route) {
         stop.lngLat = null;
-        if (index === 0) resetPickupOptimization();
         invalidateRoute();
-        routeLayer.setPickupZone(state.stops[0].lngLat);
         routeLayer.setMarkers(state.stops, handleMarkerDrag);
         // The estimate and actions must be cleared without losing the cursor.
         render();
@@ -1288,8 +1113,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.step = 2;
       render();
     });
-
-    attachPickupOptListeners();
   }
 
   function renderStep2() {
@@ -1333,7 +1156,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         (item) => `
           <div class="fare-row">
             <span>${esc(item.label)}</span>
-            <span>${item.amount > 0 ? `${selected.fare.symbol}${item.amount}` : `${selected.fare.symbol}0`}</span>
+            <span>${item.amount < 0 ? "−" : ""}${selected.fare.symbol}${Math.abs(item.amount)}</span>
           </div>
         `
       )
@@ -1346,8 +1169,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         <span>${esc(routeSummary)}</span>
         <button type="button" class="text-btn" id="back-step-1">← Edit route</button>
       </div>
-
-      ${buildPickupOptMarkup()}
 
       <div class="bus-list">${cardsHtml}</div>
 
@@ -1424,8 +1245,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.step = 3;
       render();
     });
-
-    attachPickupOptListeners();
   }
 
   function renderStep3() {
@@ -1457,7 +1276,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           <div class="confirm-price">${fare.symbol}${fare.total}</div>
         </div>
         <ul class="confirm-stops">${stopsSummary}</ul>
-        ${buildPickupOptMarkup(true)}
         ${state.mode === "twoway" ? `<p class="confirm-meta">Return: ${esc(formatDisplayDate(state.returnDate))} ${esc(formatDisplayTime(state.returnTime))} (${esc(retTag)})</p>` : ""}
         <p class="confirm-meta">Rate: ${esc(billingSummary(fare))}</p>
         ${state.route ? `<p class="confirm-meta">Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min)</p>` : ""}
@@ -1533,7 +1351,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       invalidateRoute();
       Object.assign(state, initialState());
       manualCopy = false;
-      routeLayer.setPickupZone(null);
       routeLayer.setMarkers(state.stops, handleMarkerDrag);
       render();
       routeLayer.resetView();

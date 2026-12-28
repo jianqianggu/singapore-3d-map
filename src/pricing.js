@@ -34,11 +34,12 @@ export function classifyDepartureTime(timeStr) {
 /**
  * Estimate charter price in SGD.
  * A caller may supply its own fleet for a rate preview without changing the public configuration.
- * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string, pickupTime?: string, returnTime?: string }} params
+ * @param {{ mode: "oneway" | "twoway" | "multistop" | "disposal", distanceKm?: number, billableDistanceKm?: number, hours?: number, stopCount?: number, vehicleId?: string, pickupTime?: string, returnTime?: string }} params
  */
 export function estimateFare({
   mode,
   distanceKm = 0,
+  billableDistanceKm,
   hours = 3,
   stopCount = 0,
   vehicleId = "minibus13",
@@ -96,6 +97,17 @@ export function estimateFare({
     }
   }
 
+  // Keep the requested route on the breakdown and apply only the difference
+  // between rounded prices. Time bands, extra stops and hourly hire are unchanged.
+  let distanceDiscount = 0;
+  if (mode !== "disposal" && Number.isFinite(billableDistanceKm) && billableDistanceKm > 0 && billableDistanceKm < km) {
+    const charge = distance => mode === "twoway"
+      ? 2 * Math.round(vehicle.base + distance * vehicle.perKm)
+      : Math.round(distance * vehicle.perKm);
+    distanceDiscount = Math.max(0, charge(km) - charge(billableDistanceKm));
+    if (distanceDiscount) items.push({ label: "Distance discount", amount: -distanceDiscount });
+  }
+
   const pickupTiming = classifyDepartureTime(pickupTime);
   if (pickupTiming.surcharge > 0) {
     items.push({
@@ -128,6 +140,7 @@ export function estimateFare({
   const total = items.reduce((sum, item) => sum + item.amount, 0);
   return {
     total,
+    distanceDiscount,
     currency: CONFIG.currency,
     symbol: sym,
     items,

@@ -10,7 +10,7 @@ Built from scratch with zero build step using MapLibre GL JS, OpenStreetMap vect
 - **Route camera.** Routes move through a gentle ±10° arc at 34° pitch. Map interaction pauses the camera. Recenter restores a still, north-up frame. Playback respects reduced motion and pauses when hidden.
 - **Private charter quote demo.** Singapore time, return order, complete stops and seat capacity are checked before confirmation. No dispatch service is connected. The default handoff copies the summary.
   1. **Route & Mode:** `One-way`, `Two-way` (return), `Multi-stop` (up to 4 intermediate stops), and `Hourly` disposal (drop-off optional). Set points via Singapore address/postal-code search, tap-on-map pin picking, draggable `A` / `1..4` / `B` pins with reverse geocoding, `Use my location`, and `Swap A & B`, with a live `13-Seater Minibus` price estimate updating in real time.
-  2. **Optional pickup change.** The trip starts at the requested pin. OSRM can suggest a shorter route from a road within 100 m. The user can preview it and switch back. Dispatch must approve the stopping point.
+  2. **Automatic distance discount.** The passenger's chosen pickup, driving route and ETA stay fixed. When a verified road route from within 100 m through the same remaining stops costs less, the passenger gets the lower fare automatically. Approximate routes and hourly hire do not qualify.
   3. **Bus & Price Estimate:** continuous route line rendered cleanly above all bridges, 3D buildings, and trees, live road distance & driving ETA, 3-tier fleet selection (`13-Seater Minibus`, `23-Seater Midibus`, `45-Seater Coach`), itemized SGD breakdown, passenger count check, and trip notes.
   4. **Review and handoff.** The request includes optional luggage and flight details. The demo supports copying only. Add a trusted operator in config to enable WhatsApp or email. No action reserves a bus. With no recipient set, `?example=outing` previews a fixed trip for tomorrow and `/operators/` links to the operator walkthrough on offline.sg.
 - **Real 3D Singapore environment:** height-graded opaque 3D buildings, day/night sky and lighting themes, bus-stop POIs stripped from the base style, and **481,457** real satellite-derived tree crowns rendered with WebGL2 instancing.
@@ -68,13 +68,13 @@ These are editable examples for the Singapore charter demo. Confirm each operato
 | `src/camera.js` | Padded island and route framing, orbit, recenter and interruption handling |
 | `src/validation.js` | Schedule, passenger and waypoint checks |
 | `src/request.js` | Network timeout and cancellation handling |
-| `src/booking.js` | 3-step clickable booking UI state machine, live Step 1 small-bus estimate, 100 m pickup-optimization workflow, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
+| `src/booking.js` | 3-step booking UI, live estimate, typeahead search, map pin picking, geolocation, and WhatsApp/Email handoff |
 | `src/datetimePicker.js` | Custom quick-jump multi-month calendar (`Tomorrow`, `+1 wk`, `+1 mo`, `+2 mo`, 4 month tabs) and scrollable 3-column clock drum (`Hour : 15-min : AM/PM`) with post-selection rate surcharge notice |
 | `src/config.js` | Operator WhatsApp/email settings, fleet definitions, SGD rates, and `resolveContact()` |
 | `src/border.js` | Official 112-vertex Singapore national border polygon, `inSingapore()` point-in-polygon enforcement, and subtle outside-Singapore service-area mask/border GeoJSON |
 | `src/geocode.js` | Singapore-only search via Photon (`countrycode === "SG"` + border polygon) with Nominatim fallback & reverse geocoding |
-| `src/routing.js` | Multi-waypoint road routing via OSRM (`router.project-osrm.org`), 100 m pickup-zone Table API optimizer (`findCheapestPickup`), geodesic `circlePolygon`, strict Singapore border validation, and `1.3×` haversine fallback |
-| `src/routeLayer.js` | Continuous GeoJSON casing/line layers above bridges & 3D layers, 100 m pickup circle, dotted walk connector, draggable `A`/`1..4`/`B` DOM markers, and route framing |
+| `src/routing.js` | OSRM road routing, 100 m price comparison, Singapore border validation, and `1.3×` haversine fallback |
+| `src/routeLayer.js` | Requested route above bridges and 3D layers, draggable `A`/`1..4`/`B` markers, and route framing |
 | `src/pricing.js` | Pure itemized SGD fare estimator (`estimateFare`) |
 | `src/theme.js` | Fetches OpenFreeMap Liberty style once, strips bus POIs and sprite patterns, extrudes solid 3D buildings, applies day/night overrides |
 | `src/canopy.js` | Lazily fetches and caches `2 km × 2 km` binary canopy tiles (`data/canopy/*.bin`) |

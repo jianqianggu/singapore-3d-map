@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { singaporeNow, scheduleError, passengerError, stopsReady } from "../src/validation.js";
-import { fetchRoute, findCheapestPickup } from "../src/routing.js";
+import { fetchRoute, fetchQuoteRoute } from "../src/routing.js";
 import { estimateFare } from "../src/pricing.js";
 import { resolveContact } from "../src/config.js";
 import { fetchJSON } from "../src/request.js";
@@ -91,7 +91,7 @@ test("malformed and unavailable routes produce an explicitly marked estimate", a
   const route = await fetchRoute(points);
   assert.ok(route.fallback && route.distanceKm > 0);
   assert.deepEqual(route.geometry.coordinates,points);
-  assert.equal(await findCheapestPickup(...points),null);
+  assert.deepEqual(await fetchQuoteRoute(points, "oneway"), route);
 });
 
 test("network deadlines trigger fallback while obsolete lookups stay cancelled", async t => {
@@ -118,6 +118,68 @@ test("transfer fares scale with distance and hourly hire retains its minimum", (
       assert.equal(estimateFare({ ...trip, mode:"disposal", hours:4 }).total, 4 * perHour);
     }
   }
+});
+
+test("a shorter nearby fare leaves every stop, the map and travel time intact", async t => {
+  const stops = [points[0], [103.86, 1.30], points[1]];
+  const reference = [103.8504, 1.29];
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.includes("/table/")) {
+      return Response.json({ distances: [[4000], [3300]], sources: [{ location: stops[0] }, { location: reference }] });
+    }
+    const coordinates = new URL(url).pathname.split("/").at(-1).split(";").map(p => p.split(",").map(Number));
+    requests.push(coordinates);
+    const original = requests.length === 1;
+    return Response.json({ routes: [{
+      geometry: { type: "LineString", coordinates },
+      distance: original ? 14000 : 13300, duration: original ? 2100 : 1800,
+    }] });
+  });
+  const route = await fetchQuoteRoute(stops, "multistop");
+  assert.deepEqual(requests, [stops, [reference, ...stops.slice(1)]]);
+  assert.deepEqual(route.geometry.coordinates, stops);
+  assert.equal(route.durationMin, 35);
+  assert.equal(route.distanceKm, 14);
+  assert.equal(route.billableDistanceKm, 13.3);
+  for (const vehicleId of ["minibus13", "midibus23", "coach45"]) {
+    for (const mode of ["oneway", "twoway", "multistop", "disposal"]) {
+      const trip = { mode, vehicleId, pickupTime: "08:00", returnTime: "23:00", stopCount: mode === "multistop" ? 1 : 0 };
+      const fare = estimateFare({ ...trip, ...route });
+      const regular = estimateFare({ ...trip, distanceKm: 14 });
+      assert.equal(fare.total, estimateFare({ ...trip, distanceKm: 13.3 }).total);
+      assert.equal(fare.items.reduce((sum, item) => sum + item.amount, 0), fare.total);
+      assert.equal(fare.distanceDiscount, regular.total - fare.total);
+      assert.equal(fare.distanceDiscount === 0, mode === "disposal");
+    }
+  }
+});
+
+test("longer, unavailable or out-of-area comparisons cannot change the original fare", async t => {
+  const geometry = { type: "LineString", coordinates: points };
+  const original = { geometry, distance: 4000, duration: 600 };
+  const reference = [103.8504, 1.29];
+  let candidate;
+  let count = 0;
+  t.mock.method(globalThis, "fetch", async url => {
+    count++;
+    if (url.includes("/table/")) {
+      return Response.json({ distances: [[4000], [3200]], sources: [{ location: points[0] }, { location: reference }] });
+    }
+    return Response.json({ routes: [count === 1 ? original : candidate] });
+  });
+  for (candidate of [null, { ...original, distance: 4200 }, {
+    ...original, distance: 3000, geometry: { ...geometry, coordinates: [reference, [103.7644, 1.4625]] },
+  }]) {
+    count = 0;
+    const route = await fetchQuoteRoute(points, "oneway");
+    assert.equal(count, 3);
+    assert.equal(route.billableDistanceKm, undefined);
+    assert.equal(estimateFare({ ...route, mode: "oneway" }).total, 61);
+  }
+  count = 0;
+  await fetchQuoteRoute(points, "disposal");
+  assert.equal(count, 1);
 });
 
 test("operator rate trials leave public prices alone", () => {
