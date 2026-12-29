@@ -2,7 +2,7 @@
 // scrollable 3-column clock wheel (Hour : 15-min : AM/PM) with post-selection rate display.
 
 import { CONFIG } from "./config.js?v=distance-1";
-import { classifyDepartureTime } from "./pricing.js?v=distance-1";
+import { classifyDepartureTime } from "./pricing.js?v=fare-1";
 
 const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTHS_LONG = [

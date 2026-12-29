@@ -16,7 +16,7 @@ const bootstrap = `
     routeLayer: {
       setRoute: route => { window.drawnRoute = route; },
       setMarkers: stops => { window.pins = stops.map(stop => stop.lngLat); },
-      fitRoute: noop, resetView: noop,
+      fitRoute: noop, resetView: noop, beginPick: noop,
     },
     sheetEl: document.querySelector("#booking-sheet"),
     pickBannerEl: document.querySelector("#pick-banner"),
@@ -78,7 +78,14 @@ try {
   assert.deepEqual(await page.evaluate(() => window.pins), requested);
   assert.equal(await page.innerText(".live-estimate-price"), "S$60");
   assert.doesNotMatch(await page.innerText("#sheet-body"), /alternative|keep exact pin|walk/i);
-  await page.click("#to-step-2");
+  for (const next of ['.step-pill[data-step="2"]', "#to-step-2"]) {
+    await page.click('[data-action="pick"][data-index="0"]');
+    assert.ok(await page.isVisible("#pick-banner"));
+    await page.click(next);
+    assert.ok(await page.isHidden("#pick-banner"));
+    assert.notEqual(await page.evaluate(() => document.querySelector("#map").style.cursor), "crosshair");
+    if (next !== "#to-step-2") await page.click("#back-step-1");
+  }
   assert.equal(await page.innerText(".fare-total strong"), "S$60");
   assert.match(await page.innerText(".fare-box"), /Distance discount\s*−S\$1/);
   await page.fill("#notes-input", "Sample group A");
@@ -122,6 +129,26 @@ try {
   assert.ok(await page.isDisabled('.cal-day[data-pick-date="2027-01-01"]'));
   await page.click('.cal-day[data-pick-date="2027-01-02"]');
   assert.ok(await page.isEnabled("#to-step-2"));
+
+  // Clearing the optional address should restore the current hourly quote.
+  const dropoff = page.locator('.stop-input[data-index="1"]');
+  const originalInput = await dropoff.elementHandle();
+  await dropoff.fill("");
+  assert.ok(await originalInput.evaluate(input => input === document.activeElement));
+  assert.ok(await page.isDisabled("#to-step-2"));
+  await page.click('.mode-btn[data-mode="disposal"]');
+  await dropoff.fill("X");
+  await page.selectOption("#disposal-hours", "3");
+  assert.ok(await page.isDisabled("#to-step-2"));
+  assert.ok(await page.isDisabled('.step-pill[data-step="2"]'));
+  await dropoff.fill("");
+  assert.ok(await page.isEnabled("#to-step-2"));
+  assert.ok(await page.isEnabled('.step-pill[data-step="2"]'));
+  const price = await page.innerText(".live-estimate-price");
+  assert.equal(await page.innerText("#to-step-2"), `Compare fares from ${price} →`);
+  await page.click("#to-step-2");
+  assert.match(await page.innerText(".summary-bar"), /Hourly hire · 3 h/);
+  assert.equal(await page.innerText(".fare-total strong"), price);
   assert.deepEqual(unexpected, []);
   assert.equal(context.pages().length, 1);
   console.log("Review, clipboard, reset and Singapore midnight checks passed.");

@@ -658,6 +658,8 @@ button:disabled { cursor: default; }
     border: 0;
     box-shadow: 0 -3px 24px #0b242d24;
   }
+  /* Reserve the expanded form's space even before the map starts. */
+  .sheet:not(.is-collapsed) { min-height: min(60dvh, 620px); }
   .sheet-grabber {
     display: grid;
     place-items: center;

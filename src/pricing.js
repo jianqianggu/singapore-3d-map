@@ -31,6 +31,12 @@ export function classifyDepartureTime(timeStr) {
   return { band: "offpeak", label: "Off-peak", shortLabel: "Off-peak", surcharge: 0 };
 }
 
+// Operator inputs multiply as integer tenths of a km × cents per km.
+// Keep fractional tenths from routes; round only the final SGD charge.
+function distanceCharge(km, centsPerKm) {
+  return Math.round(km * 10 * centsPerKm / 1000);
+}
+
 /**
  * Estimate charter price in SGD.
  * A caller may supply its own fleet for a rate preview without changing the public configuration.
@@ -51,6 +57,7 @@ export function estimateFare({
   const km = Math.max(0, Number(distanceKm) || 0);
   const extraStops = Math.max(0, Math.floor(Number(stopCount) || 0));
   const items = [];
+  let distanceDiscount = 0;
 
   if (mode === "disposal") {
     const billableHours = Math.max(Math.round(Number(hours) || vehicle.minHours), vehicle.minHours);
@@ -58,55 +65,36 @@ export function estimateFare({
       label: `Hourly charter (${billableHours}h × ${sym}${vehicle.perHour})`,
       amount: Math.round(billableHours * vehicle.perHour),
     });
-    if (extraStops > 0) {
-      items.push({
-        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-        amount: Math.round(extraStops * vehicle.extraStop),
-      });
-    }
-  } else if (mode === "twoway") {
-    const legAmount = Math.round(vehicle.base + km * vehicle.perKm);
-    items.push({
-      label: `Outbound transfer (${km.toFixed(1)} km)`,
-      amount: legAmount,
-    });
-    items.push({
-      label: `Return transfer (${km.toFixed(1)} km)`,
-      amount: legAmount,
-    });
-    if (extraStops > 0) {
-      items.push({
-        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-        amount: Math.round(extraStops * vehicle.extraStop),
-      });
-    }
   } else {
-    items.push({
-      label: "Base charter fee",
-      amount: Math.round(vehicle.base),
-    });
-    items.push({
-      label: `Distance (${km.toFixed(1)} km × ${sym}${vehicle.perKm.toFixed(2)})`,
-      amount: Math.round(km * vehicle.perKm),
-    });
-    if (extraStops > 0) {
+    const base = Math.round(vehicle.base);
+    const centsPerKm = Math.round(vehicle.perKm * 100);
+    const distance = distanceCharge(km, centsPerKm);
+    if (mode === "twoway") {
+      const legAmount = base + distance;
+      items.push({ label: `Outbound transfer (${km.toFixed(1)} km)`, amount: legAmount });
+      items.push({ label: `Return transfer (${km.toFixed(1)} km)`, amount: legAmount });
+    } else {
+      items.push({ label: "Base charter fee", amount: base });
       items.push({
-        label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
-        amount: Math.round(extraStops * vehicle.extraStop),
+        label: `Distance (${km.toFixed(1)} km × ${sym}${vehicle.perKm.toFixed(2)})`,
+        amount: distance,
       });
     }
-  }
 
-  // Keep the requested route on the breakdown and apply only the difference
-  // between rounded prices. Time bands, extra stops and hourly hire are unchanged.
-  let distanceDiscount = 0;
-  if (mode !== "disposal" && Number.isFinite(billableDistanceKm) && billableDistanceKm > 0 && billableDistanceKm < km) {
-    const charge = distance => mode === "twoway"
-      ? 2 * Math.round(vehicle.base + distance * vehicle.perKm)
-      : Math.round(distance * vehicle.perKm);
-    distanceDiscount = Math.max(0, charge(km) - charge(billableDistanceKm));
-    if (distanceDiscount) items.push({ label: "Distance discount", amount: -distanceDiscount });
+    // Keep the requested route on the breakdown; discount only the difference
+    // between rounded distance charges for each leg.
+    if (Number.isFinite(billableDistanceKm) && billableDistanceKm > 0 && billableDistanceKm < km) {
+      const saving = distance - distanceCharge(billableDistanceKm, centsPerKm);
+      distanceDiscount = mode === "twoway" ? 2 * saving : saving;
+    }
   }
+  if (extraStops > 0) {
+    items.push({
+      label: `Extra stops (${extraStops} × ${sym}${vehicle.extraStop})`,
+      amount: Math.round(extraStops * vehicle.extraStop),
+    });
+  }
+  if (distanceDiscount) items.push({ label: "Distance discount", amount: -distanceDiscount });
 
   const pickupTiming = classifyDepartureTime(pickupTime);
   if (pickupTiming.surcharge > 0) {

@@ -4,7 +4,7 @@ import { placeTrees, toLocal } from "./placement.js";
 import { loadCanopyCrowns } from "./canopy.js";
 import { RouteCamera } from "./camera.js";
 import { RouteLayer } from "./routeLayer.js?v=pickup-1";
-import { initBooking } from "./booking.js?v=copy-1";
+import { initBooking } from "./booking.js?v=sheet-1";
 import { fetchJSON } from "./request.js?v=distance-1";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];
@@ -178,8 +178,16 @@ function setupTilt(map, camera) {
 
 async function start() {
   document.documentElement.dataset.theme = resolvedMode();
-  if (!window.maplibregl) throw new Error("MapLibre unavailable");
-  state.style = prepareStyle(await fetchJSON(STYLE_URL, undefined, 12000));
+  // This module runs before the deferred MapLibre script. Fetch the style
+  // during its download, but don't construct the map until both are ready.
+  const libraryReady = new Promise((resolve, reject) => {
+    document.addEventListener("DOMContentLoaded", () => {
+      if (window.maplibregl) resolve();
+      else reject(new Error("MapLibre unavailable"));
+    }, { once: true });
+  });
+  const [style] = await Promise.all([fetchJSON(STYLE_URL, undefined, 12000), libraryReady]);
+  state.style = prepareStyle(style);
   const mode = resolvedMode();
 
   const hasHash = /^#\d+(?:\.\d+)?\/-?[\d.]+\/-?[\d.]+/.test(location.hash);

@@ -14,9 +14,9 @@ import {
   WHEEL_HOURS,
   WHEEL_MINUTES,
   WHEEL_PERIODS,
-} from "./datetimePicker.js?v=distance-1";
+} from "./datetimePicker.js?v=fare-1";
 import { inSingapore, reverseGeocode, searchPlaces } from "./geocode.js?v=pickup-1";
-import { estimateFare } from "./pricing.js?v=pickup-1";
+import { estimateFare } from "./pricing.js?v=fare-1";
 import { fetchQuoteRoute } from "./routing.js?v=pickup-1";
 
 const MODES = [
@@ -320,8 +320,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     state.pickingIndex = null;
     map.getCanvas().style.cursor = "";
     pickBannerEl.hidden = true;
+    bodyEl.querySelector('[data-action="pick"].is-active')?.classList.remove("is-active");
     if (restoreSheet && isMobile()) setCollapsed(state.wasCollapsedBeforePick);
-    render();
   }
 
   bannerCancelBtn.addEventListener("click", () => exitPickMode(true));
@@ -332,6 +332,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     if (!inSingapore(lngLat)) {
       state.statusMsg = "Tap a point in Singapore.";
       exitPickMode(true);
+      render();
       return;
     }
     const idx = state.pickingIndex;
@@ -475,8 +476,19 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     return lines.join("\n");
   }
 
-  function renderStepsHeader() {
-    const canAdvance = canProceedToEstimate();
+  function goToStep(step) {
+    if (step === state.step) return;
+    if ((step === 2 && !canProceedToEstimate()) || (step === 3 && !canConfirm())) {
+      render();
+      return;
+    }
+    exitPickMode(false);
+    state.openPicker = null;
+    state.step = step;
+    render();
+  }
+
+  function renderStepsHeader(canAdvance = canProceedToEstimate(), hint = "") {
     const labels = ["Trip", "Bus & fare", "Review"];
     stepsEl.innerHTML = labels
       .map((label, idx) => {
@@ -484,22 +496,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         const cls = num === state.step ? "is-active" : num < state.step ? "is-done" : "";
         const disabled = (num > 1 && !canAdvance) || (num === 3 && (state.step === 1 || !canConfirm()));
         const current = num === state.step ? 'aria-current="step"' : "";
-        const tip = disabled && !canAdvance && !state.routing ? 'title="Set pickup and drop-off first"' : "";
+        const tip = disabled && hint ? `title="${esc(hint)}"` : "";
         return `<button type="button" class="step-pill ${cls}" data-step="${num}" ${disabled ? "disabled" : ""} ${current} ${tip}><span>${num < state.step ? "✓" : num}</span>${label}</button>`;
       })
       .join("");
 
     stepsEl.querySelectorAll(".step-pill").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const num = Number(btn.dataset.step);
-        if (num === state.step) return;
-        if ((num > 1 && !canProceedToEstimate()) || (num === 3 && !canConfirm())) { render(); return; }
-        exitPickMode(false);
-        state.openPicker = null;
-        state.step = num;
-        if (num === 3) state.copied = false;
-        render();
-      });
+      btn.addEventListener("click", () => goToStep(Number(btn.dataset.step)));
     });
   }
 
@@ -526,8 +529,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   }
 
   function syncStep1TimingInPlace() {
-    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate();
-
     for (const [pickerKey, timeVal] of [
       ["pickup-time", state.time],
       ["return-time", state.returnTime],
@@ -548,38 +549,44 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       rateFoot.textContent = rate.text;
     }
 
-    const estMain = bodyEl.querySelector(".live-estimate-main");
-    if (estMain) {
-      const strong = estMain.querySelector("strong");
-      const span = estMain.querySelector("span");
-      if (strong) strong.textContent = estTitle;
-      if (span) span.textContent = estSub;
-    }
-    const priceEl = bodyEl.querySelector(".live-estimate-price");
-    if (priceEl) priceEl.textContent = estPrice;
+    syncStep1Estimate();
+  }
 
+  function syncStep1Estimate() {
+    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate();
+    bodyEl.querySelector(".live-estimate-main strong").textContent = estTitle;
+    bodyEl.querySelector(".live-estimate-main span").textContent = estSub;
+    bodyEl.querySelector(".live-estimate-price").textContent = estPrice;
+    syncStep1Action(smallFare);
+  }
+
+  function syncStep1Action(smallFare) {
+    const example = bodyEl.querySelector("#sample-trip");
+    if (example) example.hidden = state.stops.some(s => s.label || s.lngLat);
     const ready = canProceedToEstimate();
     const problem = scheduleError(state) || state.statusMsg;
     const errEl = bodyEl.querySelector("#step1-problem");
-    if (errEl) {
-      errEl.hidden = !problem;
-      errEl.textContent = problem;
+    errEl.hidden = !problem;
+    errEl.textContent = problem;
+
+    let label;
+    if (ready) {
+      const fare = smallFare ?? fareFor(CONFIG.fleet[0].id);
+      label = `Compare fares from ${fare.symbol}${fare.total} →`;
+    } else if (state.routing) {
+      label = "Calculating route…";
+    } else if (problem) {
+      label = "Compare fares →";
+    } else if (state.mode === "disposal") {
+      label = state.stops[0].lngLat ? "Select or clear drop-off (B)" : "Set pickup (A)";
+    } else {
+      label = state.stops.some(s => s.role === "stop" && !s.lngLat)
+        ? "Set intermediate stops" : "Set pickup (A) and drop-off (B)";
     }
     const nextBtn = bodyEl.querySelector("#to-step-2");
-    if (nextBtn) {
-      nextBtn.disabled = !ready;
-      const nextLabel = state.routing
-        ? "Calculating route…"
-        : problem
-          ? "Compare fares →"
-          : state.mode === "disposal"
-            ? "Set pickup (A)"
-            : state.stops.some((s) => s.role === "stop" && !s.lngLat)
-              ? "Set intermediate stops"
-              : "Set pickup (A) and drop-off (B)";
-      nextBtn.textContent = ready ? `Compare fares from ${smallFare.symbol}${smallFare.total} →` : nextLabel;
-    }
-    renderStepsHeader();
+    nextBtn.disabled = !ready;
+    nextBtn.textContent = label;
+    renderStepsHeader(ready, ready ? "" : problem || label);
   }
 
   function renderStep1() {
@@ -721,25 +728,6 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
           `
           : "";
 
-    const { smallFare, estTitle, estSub, estPrice } = computeStep1Estimate();
-
-    const liveEstimate = `
-      <div class="live-estimate" aria-live="polite">
-        ${vehicleIcon(smallFare.vehicle.seats)}
-        <div class="live-estimate-main">
-          <strong>${esc(estTitle)}</strong>
-          <span>${esc(estSub)}</span>
-        </div>
-        <div class="live-estimate-price">${esc(estPrice)}</div>
-      </div>
-    `;
-
-    const ready = canProceedToEstimate();
-    const problem = scheduleError(state) || state.statusMsg;
-    const nextLabel = state.routing ? "Calculating route…" : problem ? "Compare fares →" :
-      state.mode === "disposal" ? "Set pickup (A)" :
-      state.stops.some(s => s.role === "stop" && !s.lngLat) ? "Set intermediate stops" : "Set pickup (A) and drop-off (B)";
-
     bodyEl.innerHTML = `
       <div class="mode-tabs" role="group" aria-label="Charter trip type">${modeTabs}</div>
 
@@ -748,7 +736,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       <div class="stop-toolbar">
         <button type="button" class="text-btn" id="swap-stops">⇅ Swap A &amp; B</button>
-        ${isDemo && !state.stops.some(stop => stop.lngLat || stop.label) && state.mode === "oneway" ?
+        ${isDemo && state.mode === "oneway" ?
           '<button type="button" class="text-btn" id="sample-trip">Try a sample trip →</button>' : ""}
         ${
           state.mode === "multistop" && extraCount < 4
@@ -777,14 +765,16 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
       ${scheduleExtra}
 
-      <p id="step1-problem" class="status-msg" role="alert" ${problem ? "" : "hidden"}>${esc(problem)}</p>
-      ${liveEstimate}
-
-      <button type="button" class="primary-btn" id="to-step-2" ${ready ? "" : "disabled"}>
-        ${ready ? `Compare fares from ${smallFare.symbol}${smallFare.total} →` : nextLabel}
-      </button>
+      <p id="step1-problem" class="status-msg" role="alert" hidden></p>
+      <div class="live-estimate" aria-live="polite">
+        ${vehicleIcon(CONFIG.fleet[0].seats)}
+        <div class="live-estimate-main"><strong></strong><span></span></div>
+        <div class="live-estimate-price"></div>
+      </div>
+      <button type="button" class="primary-btn" id="to-step-2" disabled></button>
     `;
 
+    syncStep1Estimate();
     for (const button of bodyEl.querySelectorAll("[data-open-picker]")) {
       button.setAttribute("aria-label", button.previousElementSibling.textContent + " " + button.textContent.trim());
     }
@@ -866,24 +856,15 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       if (index === 0) ++locating;
       state.statusMsg = "";
       stop.label = input.value;
-      const example = bodyEl.querySelector("#sample-trip");
-      if (example) example.hidden = state.stops.some(s => s.label || s.lngLat);
-      if (state.pickingIndex !== null) {
-        state.pickingIndex = null;
-        map.getCanvas().style.cursor = "";
-        pickBannerEl.hidden = true;
-        bodyEl.querySelector(".icon-btn.is-active")?.classList.remove("is-active");
-      }
+      exitPickMode(false);
       if (stop.lngLat || state.routing || state.route) {
         stop.lngLat = null;
         invalidateRoute();
         routeLayer.setMarkers(state.stops, handleMarkerDrag);
-        // The estimate and actions must be cleared without losing the cursor.
-        render();
-        return;
+        syncStep1Estimate();
+      } else {
+        syncStep1Action();
       }
-      bodyEl.querySelector("#to-step-2").disabled = !canProceedToEstimate();
-      renderStepsHeader();
       if (!input.matches(":focus")) return;
       search();
     };
@@ -1015,6 +996,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       let rafId = 0;
       const syncFromWheels = () => {
         rafId = 0;
+        if (!clockPanel.isConnected) return;
         const hi = readIndex("hour");
         const mi = readIndex("minute");
         const pi = readIndex("period");
@@ -1104,15 +1086,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
     bodyEl.querySelector("#disposal-hours")?.addEventListener("change", (e) => {
       state.hours = Number(e.target.value);
-      render();
+      syncStep1Estimate();
     });
 
-    bodyEl.querySelector("#to-step-2")?.addEventListener("click", () => {
-      if (!canProceedToEstimate()) { render(); return; }
-      state.openPicker = null;
-      state.step = 2;
-      render();
-    });
+    bodyEl.querySelector("#to-step-2")?.addEventListener("click", () => goToStep(2));
   }
 
   function renderStep2() {
@@ -1209,10 +1186,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       </button>
     `;
 
-    bodyEl.querySelector("#back-step-1")?.addEventListener("click", () => {
-      state.step = 1;
-      render();
-    });
+    bodyEl.querySelector("#back-step-1")?.addEventListener("click", () => goToStep(1));
 
     bodyEl.querySelectorAll(".bus-card").forEach((card) => {
       card.addEventListener("click", () => {
@@ -1239,12 +1213,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       bodyEl.querySelector("#" + key).addEventListener("input", (e) => { state[key] = e.target.value; });
     }
 
-    bodyEl.querySelector("#to-step-3")?.addEventListener("click", () => {
-      if (!canConfirm()) { render(); return; }
-      state.copied = false;
-      state.step = 3;
-      render();
-    });
+    bodyEl.querySelector("#to-step-3")?.addEventListener("click", () => goToStep(3));
   }
 
   function renderStep3() {
@@ -1341,10 +1310,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       bodyEl.querySelector("#manual-summary")?.select();
     });
 
-    bodyEl.querySelector("#back-step-2")?.addEventListener("click", () => {
-      state.step = 2;
-      render();
-    });
+    bodyEl.querySelector("#back-step-2")?.addEventListener("click", () => goToStep(2));
 
     bodyEl.querySelector("#new-booking")?.addEventListener("click", () => {
       cancelInteractions();
@@ -1372,10 +1338,12 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     lastStep = state.step;
     sheetEl.dataset.step = String(state.step);
     cancelSearch();
-    renderStepsHeader();
     if (state.step === 1) renderStep1();
-    else if (state.step === 2) renderStep2();
-    else renderStep3();
+    else {
+      renderStepsHeader();
+      if (state.step === 2) renderStep2();
+      else renderStep3();
+    }
     bodyEl.scrollTop = scrollTop;
     if (focus) {
       const id = focus.id ? "#" + focus.id : `.stop-input[data-index="${focus.dataset.index}"]`;

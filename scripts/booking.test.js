@@ -120,6 +120,39 @@ test("transfer fares scale with distance and hourly hire retains its minimum", (
   }
 });
 
+test("decimal half-dollar fares round up on every transfer leg", () => {
+  const vehicleId = "midibus23";
+  for (const [distanceKm, perKm, base, expected] of [
+    [12.5, 2.28, 75, 104],
+    [10, 2.85, 75, 104],
+    [4.1, 5, 0, 21],
+    [50, 0.29, 0, 15],
+  ]) {
+    const fleet = [{ id: vehicleId, base, perKm }];
+    const trip = { vehicleId, distanceKm, pickupTime: "14:00" };
+    assert.equal(estimateFare({ ...trip, mode: "oneway" }, fleet).total, expected);
+    assert.equal(estimateFare({ ...trip, mode: "multistop" }, fleet).total, expected);
+    assert.equal(estimateFare({ ...trip, mode: "twoway" }, fleet).total, 2 * expected);
+  }
+});
+
+test("nearby discounts preserve route precision on either side of a half-dollar fare", () => {
+  const vehicleId = "midibus23";
+  const fleet = [{ id: vehicleId, base: 75, perKm: 2.28 }];
+  for (const mode of ["oneway", "twoway", "multistop"]) {
+    const legs = mode === "twoway" ? 2 : 1;
+    const fare = (distanceKm, billableDistanceKm) =>
+      estimateFare({ mode, vehicleId, distanceKm, billableDistanceKm }, fleet);
+    assert.equal(fare(12.4999).total, 103 * legs);
+    assert.equal(fare(12.5).total, 104 * legs);
+    assert.equal(fare(12.5001).total, 104 * legs);
+    const discounted = fare(13, 12.5);
+    assert.equal(discounted.distanceDiscount, legs);
+    assert.equal(discounted.total, 104 * legs);
+    assert.equal(fare(12.5, 12.4999).distanceDiscount, legs);
+  }
+});
+
 test("a shorter nearby fare leaves every stop, the map and travel time intact", async t => {
   const stops = [points[0], [103.86, 1.30], points[1]];
   const reference = [103.8504, 1.29];
