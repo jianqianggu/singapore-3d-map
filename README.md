@@ -2,6 +2,8 @@
 
 A mobile-friendly 3D map of Singapore with a private bus charter booking workflow (`A → B`), live at **[offline.sg/maps/](https://offline.sg/maps/)**.
 
+Follow the [offline.sg copy rules](AGENTS.md) for text shown to passengers.
+
 Built from scratch with zero build step using MapLibre GL JS, OpenStreetMap vector tiles, real Meta & WRI tree-canopy heights, Photon/Nominatim geocoding, and OSRM road routing.
 
 ## Features
@@ -120,7 +122,7 @@ The frontend is intentionally decoupled so backend features can be added without
 
 This repository is published at **[https://offline.sg/maps/](https://offline.sg/maps/)** via [`jianqianggu/offline-site`](https://github.com/jianqianggu/offline-site):
 
-- `.github/workflows/pages.yml` in `offline-site` clones `https://github.com/jianqianggu/singapore-3d-map.git` into `site/maps/` during its `Deploy Pages` workflow (stripping `.git`, `README.md`, `package.json`, and `scripts/`).
+- `.github/workflows/pages.yml` in `offline-site` clones `https://github.com/jianqianggu/singapore-3d-map.git` into `site/maps/` during its `Deploy Pages` workflow (stripping `.git`, `.gitignore`, `README.md`, `AGENTS.md`, `package.json`, and `scripts/`).
 - Updates pushed here are picked up by `offline-site`'s automated hourly sync deploy, or immediately by triggering `Deploy Pages` on `offline-site`:
 
 ```sh
