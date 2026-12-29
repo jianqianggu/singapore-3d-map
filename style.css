@@ -216,8 +216,8 @@ button:disabled { cursor: default; }
   border-radius: 21px;
 }
 .sheet-grabber, .sheet.is-collapsed :is(.sheet-steps, .sheet-body) { display: none; }
-.sheet-head, .sheet-steps { display: flex; align-items: center; flex: none; }
-.sheet-head { gap: 12px; }
+.sheet-head, .sheet-steps { display: flex; flex: none; }
+.sheet-head { gap: 12px; align-items: center; }
 .sheet-head h1 { font-size: 22px; font-weight: 750; letter-spacing: -.65px; line-height: 1.2; }
 .sheet-head p { font-size: 13px; margin-top: 2px; color: var(--muted); }
 .operator-link { color: var(--accent); font-weight: 650; text-underline-offset: 3px; }
@@ -238,6 +238,7 @@ button:disabled { cursor: default; }
 .collapse-btn svg { transition: transform .2s; }
 .sheet.is-collapsed .collapse-btn svg { transform: rotate(180deg); }
 .sheet-steps {
+  min-height: 44px;
   margin: 12px 0 14px;
   justify-content: space-between;
   gap: 5px;
@@ -248,7 +249,6 @@ button:disabled { cursor: default; }
   align-items: center;
   gap: 6px;
   padding: 0 1px;
-  min-height: 44px;
   font-size: 13px;
   white-space: nowrap;
   color: var(--muted);
@@ -725,11 +725,10 @@ button:disabled { cursor: default; }
 }
 @media (max-height: 640px) and (max-width: 640px) {
   .sheet-grabber { height: 20px; }
-  .sheet-steps { margin-block: 0 4px; }
-  .step-pill { min-height: 38px; }
+  .sheet-steps { margin-block: 0 4px; min-height: 38px; }
   .mode-btn { min-height: 36px; }
 }
 @media (max-height: 500px) {
   .primary-btn { position: static; }
-  .step-pill { min-height: 36px; }
+  .sheet-steps { min-height: 36px; }
 }

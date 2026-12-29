@@ -5,8 +5,6 @@
 // set of properties is produced for every mode so switching themes is just setPaintProperty calls
 // and never needs setStyle (which would drop the custom WebGL tree layer).
 
-export const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
-
 const HIDDEN_LAYERS = new Set([
   "highway-shield-non-us",
   "highway-shield-us-interstate",

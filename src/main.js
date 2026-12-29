@@ -1,11 +1,10 @@
-import { STYLE_URL, prepareStyle, themedStyle, applyTheme } from "./theme.js";
+import { prepareStyle, themedStyle, applyTheme } from "./theme.js";
 import { TreeLayer } from "./trees.js";
 import { placeTrees, toLocal } from "./placement.js";
 import { loadCanopyCrowns } from "./canopy.js";
 import { RouteCamera } from "./camera.js";
 import { RouteLayer } from "./routeLayer.js?v=pickup-1";
 import { initBooking } from "./booking.js?v=sheet-1";
-import { fetchJSON } from "./request.js?v=distance-1";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];
 const MIN_ZOOM = 7.5;
@@ -176,17 +175,24 @@ function setupTilt(map, camera) {
   syncTiltUI();
 }
 
+async function loadStyle() {
+  // Match the anonymous preload so the browser can reuse its in-flight response.
+  const url = document.getElementById("map-style").href;
+  const response = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error(`Map style unavailable (${response.status})`);
+  return response.json();
+}
+
 async function start() {
   document.documentElement.dataset.theme = resolvedMode();
-  // This module runs before the deferred MapLibre script. Fetch the style
-  // during its download, but don't construct the map until both are ready.
+  // This module runs before the deferred MapLibre script.
   const libraryReady = new Promise((resolve, reject) => {
     document.addEventListener("DOMContentLoaded", () => {
       if (window.maplibregl) resolve();
       else reject(new Error("MapLibre unavailable"));
     }, { once: true });
   });
-  const [style] = await Promise.all([fetchJSON(STYLE_URL, undefined, 12000), libraryReady]);
+  const [style] = await Promise.all([loadStyle(), libraryReady]);
   state.style = prepareStyle(style);
   const mode = resolvedMode();
 
