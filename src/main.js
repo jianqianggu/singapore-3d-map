@@ -4,7 +4,7 @@ import { placeTrees, toLocal } from "./placement.js";
 import { loadCanopyCrowns } from "./canopy.js";
 import { RouteCamera } from "./camera.js";
 import { RouteLayer } from "./routeLayer.js?v=pickup-1";
-import { initBooking } from "./booking.js?v=pickup-1";
+import { initBooking } from "./booking.js?v=copy-1";
 import { fetchJSON } from "./request.js?v=distance-1";
 
 const SINGAPORE = [[103.52, 1.13], [104.12, 1.52]];

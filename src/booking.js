@@ -27,10 +27,10 @@ const MODES = [
 ];
 
 const MODE_NAMES = {
-  oneway: "One-way Transfer",
-  twoway: "Two-way (Return) Charter",
-  multistop: "Multi-stop Charter",
-  disposal: "Hourly Disposal",
+  oneway: "One-way",
+  twoway: "Return trip",
+  multistop: "Multi-stop",
+  disposal: "Hourly hire",
 };
 
 function esc(value) {
@@ -259,7 +259,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       state.route = route;
       state.routing = false;
       if (!route) {
-        state.statusMsg = "Buses only operate within Singapore's borders. Move pins onto Singapore roads.";
+        state.statusMsg = "Move the pins to roads in Singapore.";
         routeLayer.setRoute(null);
         render();
         return;
@@ -281,7 +281,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
   async function handleMarkerDrag(index, lngLat) {
     ++locating;
     if (!inSingapore(lngLat)) {
-      state.statusMsg = "Buses only operate within Singapore's borders.";
+      state.statusMsg = "Keep all stops in Singapore.";
       routeLayer.setMarkers(state.stops, handleMarkerDrag);
       render();
       return;
@@ -305,7 +305,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     state.openPicker = null;
     state.statusMsg = "";
     map.getCanvas().style.cursor = "crosshair";
-    bannerTextEl.textContent = `Tap on the map to set ${stopTitle(index)}`;
+    bannerTextEl.textContent = `Tap the map for ${stopTitle(index)}`;
     pickBannerEl.hidden = false;
     if (isMobile()) {
       state.wasCollapsedBeforePick = state.collapsed;
@@ -330,7 +330,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     if (state.pickingIndex === null) return;
     const lngLat = [event.lngLat.lng, event.lngLat.lat];
     if (!inSingapore(lngLat)) {
-      state.statusMsg = "Buses only operate within Singapore's borders. Tap inside Singapore.";
+      state.statusMsg = "Tap a point in Singapore.";
       exitPickMode(true);
       return;
     }
@@ -349,7 +349,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
   function useMyLocation() {
     if (!navigator.geolocation) {
-      state.statusMsg = "Geolocation is not available in this browser.";
+      state.statusMsg = "This browser can’t locate you.";
       render();
       return;
     }
@@ -362,7 +362,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         if (locationRequest !== locating || state.stops[0] !== pickup) return;
         const lngLat = [pos.coords.longitude, pos.coords.latitude];
         if (!inSingapore(lngLat)) {
-          state.statusMsg = "Buses only operate within Singapore's borders. Search or drop a pin in Singapore.";
+          state.statusMsg = "Choose a pickup point in Singapore.";
           render();
           return;
         }
@@ -377,7 +377,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       },
       () => {
         if (locationRequest !== locating) return;
-        state.statusMsg = "Could not read your location. Check browser permission.";
+        state.statusMsg = "Check your browser’s location permission.";
         render();
       },
       { enableHighAccuracy: true, timeout: 8000 }
@@ -465,19 +465,19 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     if (state.route) {
       lines.push(`Route${state.route.fallback ? " (approx.)" : ""}: ${state.route.distanceKm.toFixed(1)} km (~${state.route.durationMin} min driving)`);
     }
-    lines.push(`Bus: ${fare.vehicle.name} (up to ${fare.vehicle.seats} pax)`);
+    lines.push(`Bus: ${fare.vehicle.name}`);
     lines.push(`Passengers: ${state.passengers || "-"}`);
     if (state.luggage.trim()) lines.push(`Luggage: ${state.luggage.trim()}`);
     if (state.flight.trim()) lines.push(`Flight: ${state.flight.trim()}`);
     if (state.notes.trim()) lines.push(`Notes: ${state.notes.trim()}`);
     lines.push(`Rate: ${billingSummary(fare)}`);
-    lines.push(`Estimated fare: ${fare.symbol}${fare.total} ${fare.currency} (subject to operator confirmation)`);
+    lines.push(`Estimated fare: ${fare.symbol}${fare.total} ${fare.currency} (operator to confirm)`);
     return lines.join("\n");
   }
 
   function renderStepsHeader() {
     const canAdvance = canProceedToEstimate();
-    const labels = ["Route & Mode", "Bus & Price", "Review"];
+    const labels = ["Trip", "Bus & fare", "Review"];
     stepsEl.innerHTML = labels
       .map((label, idx) => {
         const num = idx + 1;
@@ -515,7 +515,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
     let estPrice = `${sym}${smallFare.total}${hasEstimate ? "" : "+"}`;
     if (state.routing) {
       estTitle = "Calculating route…";
-      estSub = "Checking journey time and distance";
+      estSub = "Time and distance";
       estPrice = "…";
     } else if (state.route) {
       const route = state.route;
@@ -571,13 +571,13 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       const nextLabel = state.routing
         ? "Calculating route…"
         : problem
-          ? "See All Buses →"
+          ? "Compare fares →"
           : state.mode === "disposal"
-            ? "Set Pickup (A) to continue"
+            ? "Set pickup (A)"
             : state.stops.some((s) => s.role === "stop" && !s.lngLat)
               ? "Set intermediate stops"
-              : "Set Pickup (A) & Drop-off (B)";
-      nextBtn.textContent = ready ? `See All Buses (from ${smallFare.symbol}${smallFare.total}) →` : nextLabel;
+              : "Set pickup (A) and drop-off (B)";
+      nextBtn.textContent = ready ? `Compare fares from ${smallFare.symbol}${smallFare.total} →` : nextLabel;
     }
     renderStepsHeader();
   }
@@ -736,14 +736,14 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
 
     const ready = canProceedToEstimate();
     const problem = scheduleError(state) || state.statusMsg;
-    const nextLabel = state.routing ? "Calculating route…" : problem ? "See All Buses →" :
-      state.mode === "disposal" ? "Set Pickup (A) to continue" :
-      state.stops.some(s => s.role === "stop" && !s.lngLat) ? "Set intermediate stops" : "Set Pickup (A) & Drop-off (B)";
+    const nextLabel = state.routing ? "Calculating route…" : problem ? "Compare fares →" :
+      state.mode === "disposal" ? "Set pickup (A)" :
+      state.stops.some(s => s.role === "stop" && !s.lngLat) ? "Set intermediate stops" : "Set pickup (A) and drop-off (B)";
 
     bodyEl.innerHTML = `
       <div class="mode-tabs" role="group" aria-label="Charter trip type">${modeTabs}</div>
 
-      <p class="fare-note" id="map-privacy">${isDemo ? "Use sample places. " : ""}External map services receive your address searches and route coordinates.</p>
+      <p class="fare-note" id="map-privacy">${isDemo ? "Use sample addresses. " : ""}Map providers see your searches and route coordinates.</p>
       <div class="stops-list">${stopRows}</div>
 
       <div class="stop-toolbar">
@@ -781,7 +781,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       ${liveEstimate}
 
       <button type="button" class="primary-btn" id="to-step-2" ${ready ? "" : "disabled"}>
-        ${ready ? `See All Buses (from ${smallFare.symbol}${smallFare.total}) →` : nextLabel}
+        ${ready ? `Compare fares from ${smallFare.symbol}${smallFare.total} →` : nextLabel}
       </button>
     `;
 
@@ -835,7 +835,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
         display([], "Searching…");
         const results = await searchPlaces(query, controller.signal, explicit).catch(() => []);
         if (controller.signal.aborted || !input.isConnected || activeSearchIndex !== index) return;
-        display(results, explicit ? "No matches. Try a map pin." : "No matches. Press Enter to search again.");
+        display(results, explicit ? "No matches. Try a map pin." : "No matches. Press Enter to retry.");
       }, explicit ? 0 : 300);
     }
     box.onmousedown = event => event.preventDefault();
@@ -1142,7 +1142,7 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
             ${vehicleIcon(bus.seats)}
             <div class="bus-card-main">
               <strong>${esc(bus.name)}</strong>
-              <span>Up to ${bus.seats} pax · ${esc(bus.luggage)}</span>
+              <span>${esc(bus.luggage)}</span>
               <small>${esc(bus.desc)}</small>
             </div>
             <div class="bus-card-price">${fare.symbol}${fare.total}</div>
@@ -1175,10 +1175,10 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       <div class="fare-box">
         ${breakdownHtml}
         <div class="fare-total">
-          <span>Estimated Total (${selected.fare.currency})</span>
+          <span>Estimated fare (${selected.fare.currency})</span>
           <strong>${selected.fare.symbol}${selected.fare.total}</strong>
         </div>
-        <p class="fare-note">The operator checks availability and confirms the final price.</p>
+        <p class="fare-note">The operator confirms availability and price.</p>
       </div>
 
       <div class="field-grid">
@@ -1285,8 +1285,8 @@ export function initBooking({ map, routeLayer, sheetEl, pickBannerEl }) {
       </div>
 
       <p class="enquiry-note">${isDemo
-        ? 'Demo only. No booking has been sent or reserved. Copying includes stop coordinates and any details you added.'
-        : 'Your request includes stop coordinates and any details you added. The operator must confirm your booking.'}</p>
+        ? 'Nothing is sent or booked. Your copy includes trip details and stop coordinates.'
+        : 'Your request includes trip details and stop coordinates. The operator must confirm the booking.'}</p>
       <div class="handoff-actions">
         ${
           whatsapp
